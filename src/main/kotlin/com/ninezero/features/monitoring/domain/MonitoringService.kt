@@ -40,9 +40,10 @@ class MonitoringService(private val registry: MeterRegistry) {
         }
 
         val totalRequests = httpTimers.sumOf { it.count() }.toInt()
-        val totalTimeSeconds = httpTimers.sumOf { it.totalTime(TimeUnit.SECONDS) }
-        val avgResponseTimeMs = if (totalRequests > 0) {
-            (totalTimeSeconds / totalRequests) * 1000
+        val apiTimers = httpTimers.filterNot { it.id.getTag("route")?.startsWith("/ws/") == true }
+        val apiRequests = apiTimers.sumOf { it.count() }
+        val avgResponseTimeMs = if (apiRequests > 0) {
+            apiTimers.sumOf { it.totalTime(TimeUnit.MILLISECONDS) } / apiRequests
         } else {
             0.0
         }
