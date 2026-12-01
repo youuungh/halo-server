@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-16 -16 932 202" width="932" height="202">
+<style>
+text{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans KR","Apple SD Gothic Neo","Malgun Gothic",sans-serif}
+.c{fill:#ffffff;stroke:#d0d7de}
+.t{fill:#1f2328;font-size:14px;font-weight:600}
+.s{fill:#59636e;font-size:12px}
+.g{fill:#eaf4ff;stroke:#9cc7f5}
+.gt{fill:#0969da;font-size:12px;font-weight:600}
+.ext{fill:#ffffff;stroke:#d0d7de;stroke-dasharray:4 4}
+.a{stroke:#8c959f;stroke-width:1.5;fill:none}
+.ad{stroke:#8c959f;stroke-width:1.5;fill:none;stroke-dasharray:4 4}
+.al{fill:#59636e;font-size:11px}
+</style>
+<rect x="-15.5" y="-15.5" width="931" height="201" rx="14" fill="#f6f8fa" stroke="#d8dee4"/>
+  <defs><marker id="ar3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#8c959f"/></marker></defs>
+  <rect x="20" y="52" width="170" height="64" rx="12" class="c"/><text x="40" y="80" class="t">보낸 기기</text><text x="40" y="99" class="s">REST 응답으로 받음</text>
+  <rect x="330" y="52" width="170" height="64" rx="12" class="g"/><text x="350" y="80" class="t">Hub</text><text x="350" y="99" class="s">저장 후 전달</text>
+  <rect x="660" y="14" width="220" height="60" rx="12" class="c"/><text x="680" y="40" class="t">상대 기기</text><text x="680" y="59" class="s">상대 관점으로 뒤집어 보냄</text>
+  <rect x="660" y="96" width="220" height="60" rx="12" class="c"/><text x="680" y="122" class="t">내 다른 기기</text><text x="680" y="141" class="s">보낸 기기는 제외</text>
+  <path d="M190 84H328" class="a" marker-end="url(#ar3)"/><text x="230" y="76" class="al">REST</text>
+  <path d="M500 76H570Q580 76 580 66V54Q580 44 590 44H658" class="a" marker-end="url(#ar3)"/>
+  <path d="M500 92H570Q580 92 580 102V116Q580 126 590 126H658" class="a" marker-end="url(#ar3)"/>
+  <text x="590" y="36" class="al">WebSocket</text><text x="590" y="118" class="al">WebSocket</text>
+</svg>

@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-16 -16 932 362" width="932" height="362">
+<style>
+text{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans KR","Apple SD Gothic Neo","Malgun Gothic",sans-serif}
+.c{fill:#ffffff;stroke:#d0d7de}
+.t{fill:#1f2328;font-size:14px;font-weight:600}
+.s{fill:#59636e;font-size:12px}
+.g{fill:#eaf4ff;stroke:#9cc7f5}
+.gt{fill:#0969da;font-size:12px;font-weight:600}
+.ext{fill:#ffffff;stroke:#d0d7de;stroke-dasharray:4 4}
+.a{stroke:#8c959f;stroke-width:1.5;fill:none}
+.ad{stroke:#8c959f;stroke-width:1.5;fill:none;stroke-dasharray:4 4}
+.al{fill:#59636e;font-size:11px}
+</style>
+<rect x="-15.5" y="-15.5" width="931" height="361" rx="14" fill="#f6f8fa" stroke="#d8dee4"/>
+  <defs><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#8c959f"/></marker></defs>
+  <text x="20" y="34" class="s">클라이언트</text>
+  <rect x="20" y="48" width="192" height="64" rx="12" class="c"/><text x="40" y="76" class="t">Halo 앱</text><text x="40" y="95" class="s">Android · REST + WebSocket</text>
+  <rect x="20" y="128" width="192" height="64" rx="12" class="c"/><text x="40" y="156" class="t">관리자 대시보드</text><text x="40" y="175" class="s">Next.js · REST</text>
+  <rect x="250" y="22" width="420" height="290" rx="16" class="g"/>
+  <text x="270" y="48" class="gt">Docker Compose</text>
+  <rect x="270" y="98" width="150" height="64" rx="12" class="c"/><text x="290" y="126" class="t">Caddy</text><text x="290" y="145" class="s">HTTPS · 인증서</text>
+  <rect x="490" y="98" width="160" height="64" rx="12" class="c"/><text x="510" y="126" class="t">hub-api</text><text x="510" y="145" class="s">Ktor · JDK 21</text>
+  <rect x="410" y="220" width="120" height="64" rx="12" class="c"/><text x="430" y="248" class="t">PostgreSQL</text><text x="430" y="267" class="s">17</text>
+  <rect x="545" y="220" width="105" height="64" rx="12" class="c"/><text x="565" y="248" class="t">Redis</text><text x="565" y="267" class="s">캐시 전용</text>
+  <text x="720" y="34" class="s">외부 서비스</text>
+  <rect x="720" y="48" width="160" height="264" rx="12" class="ext"/>
+  <g class="t" style="font-weight:500"><text x="740" y="84">Supabase</text><text x="740" y="132">토스페이먼츠</text><text x="740" y="180">FCM</text><text x="740" y="228">Brevo</text><text x="740" y="276">배송추적</text></g>
+  <g class="s"><text x="740" y="102">파일 저장</text><text x="740" y="150">결제 · 정기결제</text><text x="740" y="198">푸시</text><text x="740" y="246">인증 코드 메일</text><text x="740" y="294">송장 웹훅</text></g>
+  <path d="M212 80H230Q240 80 240 90V120Q240 130 250 130H268" class="a" marker-end="url(#ar)"/>
+  <path d="M212 160H230Q240 160 240 150V140Q240 130 250 130" class="a"/>
+  <path d="M420 130H488" class="a" marker-end="url(#ar)"/>
+  <path d="M545 162V190Q545 200 535 200H480Q470 200 470 210V218" class="a" marker-end="url(#ar)"/>
+  <path d="M597 162V218" class="a" marker-end="url(#ar)"/>
+  <path d="M650 130H718" class="ad" marker-end="url(#ar)"/>
+</svg>

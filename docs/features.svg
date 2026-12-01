@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-16 -16 932 332" width="932" height="332">
+<style>
+text{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans KR","Apple SD Gothic Neo","Malgun Gothic",sans-serif}
+.c{fill:#ffffff;stroke:#d0d7de}
+.t{fill:#1f2328;font-size:14px;font-weight:600}
+.s{fill:#59636e;font-size:12px}
+.g{fill:#eaf4ff;stroke:#9cc7f5}
+.gt{fill:#0969da;font-size:12px;font-weight:600}
+.ext{fill:#ffffff;stroke:#d0d7de;stroke-dasharray:4 4}
+.a{stroke:#8c959f;stroke-width:1.5;fill:none}
+.ad{stroke:#8c959f;stroke-width:1.5;fill:none;stroke-dasharray:4 4}
+.al{fill:#59636e;font-size:11px}
+</style>
+<rect x="-15.5" y="-15.5" width="931" height="331" rx="14" fill="#f6f8fa" stroke="#d8dee4"/>
+  <g><rect x="20" y="16" width="205" height="270" rx="14" class="c"/><text x="38" y="44" class="gt">소셜</text>
+    <text x="38" y="76" class="t">social</text><text x="38" y="94" class="s">포스트 · 댓글 · 피드 · 팔로우</text><text x="38" y="110" class="s">커뮤니티 · 신고 · 숨김</text>
+    <text x="38" y="144" class="t">tag</text><text x="38" y="162" class="s">크리에이터 태그 · 섹션</text>
+    <text x="38" y="196" class="t">search</text><text x="38" y="214" class="s">크리에이터 검색 · 기록</text>
+    <text x="38" y="248" class="t">share</text><text x="38" y="266" class="s">포스트·상품을 채팅으로</text></g>
+  <g><rect x="245" y="16" width="205" height="270" rx="14" class="c"/><text x="263" y="44" class="gt">커머스</text>
+    <text x="263" y="76" class="t">commerce</text><text x="263" y="94" class="s">상품 · 장바구니 · 주문 · 결제</text><text x="263" y="110" class="s">배송 · 리뷰 · 찜 · 판매 현황</text>
+    <text x="263" y="144" class="t">subscription</text><text x="263" y="162" class="s">멤버십 플랜 · 정기결제</text>
+    <text x="263" y="196" class="t">coupon</text><text x="263" y="214" class="s">발급 · 사용</text>
+    <text x="263" y="248" class="t">point</text><text x="263" y="266" class="s">적립 · 사용 · 만료</text></g>
+  <g><rect x="470" y="16" width="205" height="270" rx="14" class="c"/><text x="488" y="44" class="gt">소통</text>
+    <text x="488" y="76" class="t">chat</text><text x="488" y="94" class="s">1:1 채팅 · 미디어 · 실시간</text>
+    <text x="488" y="128" class="t">notification</text><text x="488" y="146" class="s">알림 목록 · FCM 발송</text>
+    <text x="488" y="180" class="t">upload</text><text x="488" y="198" class="s">미디어 초안 · 직접 업로드</text></g>
+  <g><rect x="695" y="16" width="185" height="270" rx="14" class="c"/><text x="713" y="44" class="gt">계정 · 운영</text>
+    <text x="713" y="76" class="t">user</text><text x="713" y="94" class="s">가입 · 간편로그인 · 세션</text><text x="713" y="110" class="s">프로필 · 주소 · 차단</text><text x="713" y="126" class="s">크리에이터 신청</text>
+    <text x="713" y="160" class="t">banner</text><text x="713" y="178" class="s">홈 배너</text>
+    <text x="713" y="212" class="t">monitoring</text><text x="713" y="230" class="s">대시보드용 지표 · 로그</text></g>
+</svg>
