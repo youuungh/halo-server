@@ -2,9 +2,20 @@ api.haloapp.cc {
 	reverse_proxy hub-api:8080
 }
 
-# 공유 링크 주소
+# 소개 페이지 + 공유 링크 주소
 haloapp.cc {
 	root * /srv/web
-	try_files {path} /index.html
-	file_server
+
+	# 공유 링크는 앱으로 넘기는 페이지로 (앱 Manifest pathPrefix와 같게)
+	@share path /post/* /product/* /profile/*
+	handle @share {
+		rewrite * /open.html
+		file_server
+	}
+
+	# 나머지는 소개 페이지
+	handle {
+		try_files {path} /index.html
+		file_server
+	}
 }
