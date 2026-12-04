@@ -105,9 +105,11 @@ class EmailService {
                 Result.success(Unit)
             } else {
                 val errorBody = response.bodyAsText()
+                logger.error("이메일 발송 실패 status={} body={}", response.status, errorBody)
                 Result.failure(Exception("이메일 발송 실패 (${response.status}): $errorBody"))
             }
         } catch (e: Exception) {
+            logger.error("이메일 발송 중 오류 발생", e)
             Result.failure(Exception("이메일 발송 중 오류 발생: ${e.message}", e))
         }
     }
