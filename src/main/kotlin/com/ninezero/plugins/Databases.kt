@@ -6,6 +6,7 @@ import com.zaxxer.hikari.HikariDataSource
 import io.ktor.server.application.*
 import org.flywaydb.core.Flyway
 import org.jetbrains.exposed.v1.jdbc.Database
+import javax.sql.DataSource
 
 fun Application.configureDatabases() {
     val dataSource = initDatabase()
@@ -53,9 +54,19 @@ private fun createHikariConfig(url: String, user: String, driver: String, passwo
 private fun Application.runFlyway(dataSource: HikariDataSource) {
     val flyway = Flyway.configure()
         .dataSource(dataSource)
+        .locations(migrationLocation(dataSource))
         .baselineOnMigrate(true)
         .load()
 
     flyway.migrate()
     log.info("Flyway 마이그레이션 완료")
+}
+
+fun migrationLocation(dataSource: DataSource): String {
+    val vendor = dataSource.connection.use { it.metaData.databaseProductName }
+    return when (vendor) {
+        "PostgreSQL" -> "classpath:db/migration/postgresql"
+        "H2" -> "classpath:db/migration/h2"
+        else -> error("지원하지 않는 DB: $vendor")
+    }
 }
