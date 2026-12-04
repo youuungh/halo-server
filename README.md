@@ -7,7 +7,7 @@
 <p>Halo 앱과 관리자 대시보드의 API 서버<br/>소셜 · 채팅 · 커머스 · 멤버십</p>
 
 <p>
-<img src="https://img.shields.io/badge/Kotlin-2.4-7F52FF?style=flat-square&logo=kotlin&logoColor=white" alt="Kotlin 2.4" /> <img src="https://img.shields.io/badge/Ktor-3.6-087CFA?style=flat-square&logo=ktor&logoColor=white" alt="Ktor 3.6" /> <img src="https://img.shields.io/badge/PostgreSQL-17-4169E1?style=flat-square&logo=postgresql&logoColor=white" alt="PostgreSQL 17" /> <img src="https://img.shields.io/badge/License-Apache_2.0-0969da?style=flat-square" alt="License Apache 2.0" />
+<img src="https://img.shields.io/badge/Kotlin-2.4-7F52FF?style=flat-square&logo=kotlin&logoColor=white" alt="Kotlin 2.4" /> <img src="https://img.shields.io/badge/Ktor-3.6-087CFA?style=flat-square&logo=ktor&logoColor=white" alt="Ktor 3.6" /> <img src="https://img.shields.io/badge/PostgreSQL-17-4169E1?style=flat-square&logo=postgresql&logoColor=white" alt="PostgreSQL 17" /> <img src="https://img.shields.io/badge/License-Apache_2.0-0969da?style=flat-square" alt="License Apache 2.0" /> <a href="https://github.com/youuungh/halo-server/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/youuungh/halo-server/ci.yml?branch=main&style=flat-square&label=CI" alt="CI" /></a>
 <br/>
 <a href="https://api.haloapp.cc/swagger"><img src="docs/buttons/docs.svg" alt="API 문서" /></a>
 <a href="https://haloapp.cc"><img src="docs/buttons/site.svg" alt="프로젝트 소개" /></a>
