@@ -14,7 +14,6 @@ import org.jetbrains.exposed.v1.dao.with
 import org.jetbrains.exposed.v1.jdbc.deleteWhere
 
 class CartRepositoryImpl : CartRepository {
-
     /** 장바구니 담기 */
     override suspend fun createCartItem(userId: Int, productId: Int, quantity: Int): CartDao {
         val existingCart = CartDao.find {
@@ -31,6 +30,50 @@ class CartRepositoryImpl : CartRepository {
                 this.quantity = quantity
             }
         }
+    }
+
+    /** 장바구니 항목 조회 */
+    override suspend fun findCartById(cartId: Int): CartDao? {
+        return CartDao.findById(cartId)
+    }
+
+    /** 사용자 장바구니 항목 목록 조회 */
+    override suspend fun findUserCart(userId: Int): List<CartDao> {
+        return CartDao.find { CartTable.userId eq userId }
+            .orderBy(CartTable.createdAt to SortOrder.DESC, CartTable.id to SortOrder.DESC)  // 최신순
+            .toList()
+    }
+
+    /** 사용자 장바구니 상품 조회 */
+    override suspend fun findUserCartWithProducts(userId: Int): List<CartRow> {
+        val carts = CartDao.find { CartTable.userId eq userId }
+            .orderBy(CartTable.createdAt to SortOrder.DESC, CartTable.id to SortOrder.DESC)  // 최신순
+            .toList()
+
+        if (carts.isEmpty()) return emptyList()
+
+        val productIds = carts.map { it.productId }.distinct()
+        val products = ProductDao.find { ProductTable.id inList productIds }.associateBy { it.id.value }
+        val creatorIds = products.values.map { it.creatorId }.distinct()
+        val creators = UserDao.find { UserTable.id inList creatorIds }.with(UserDao::profile).associateBy { it.id.value }
+
+        return carts.mapNotNull { cart ->  // 상품·크리에이터 없으면 제외
+            val product = products[cart.productId] ?: return@mapNotNull null
+            val creator = creators[product.creatorId] ?: return@mapNotNull null
+            CartRow(cart, product, creator)
+        }
+    }
+
+    /** 사용자·상품 조합의 장바구니 항목 조회 */
+    override suspend fun findCartItem(userId: Int, productId: Int): CartDao? {
+        return CartDao.find {
+            (CartTable.userId eq userId) and (CartTable.productId eq productId)
+        }.singleOrNull()
+    }
+
+    /** 사용자 장바구니 항목 수 */
+    override suspend fun countCartItems(userId: Int): Int {
+        return CartDao.find { CartTable.userId eq userId }.count().toInt()
     }
 
     /** 장바구니 항목 수량 교체 */
@@ -55,52 +98,8 @@ class CartRepositoryImpl : CartRepository {
         return items.isNotEmpty()
     }
 
-    /** 유저 장바구니 전체 삭제 */
+    /** 사용자 장바구니 전체 삭제 */
     override suspend fun clearUserCart(userId: Int): Boolean {
         return CartTable.deleteWhere { CartTable.userId eq userId } > 0
-    }
-
-    /** 장바구니 항목 조회 */
-    override suspend fun findCartById(cartId: Int): CartDao? {
-        return CartDao.findById(cartId)
-    }
-
-    /** 유저 장바구니 항목 목록 조회 */
-    override suspend fun findUserCart(userId: Int): List<CartDao> {
-        return CartDao.find { CartTable.userId eq userId }
-            .orderBy(CartTable.createdAt to SortOrder.DESC, CartTable.id to SortOrder.DESC)  // 최신순
-            .toList()
-    }
-
-    /** 유저 장바구니 상품 조회 */
-    override suspend fun findUserCartWithProducts(userId: Int): List<CartRow> {
-        val carts = CartDao.find { CartTable.userId eq userId }
-            .orderBy(CartTable.createdAt to SortOrder.DESC, CartTable.id to SortOrder.DESC)  // 최신순
-            .toList()
-
-        if (carts.isEmpty()) return emptyList()
-
-        val productIds = carts.map { it.productId }.distinct()
-        val products = ProductDao.find { ProductTable.id inList productIds }.associateBy { it.id.value }
-        val creatorIds = products.values.map { it.creatorId }.distinct()
-        val creators = UserDao.find { UserTable.id inList creatorIds }.with(UserDao::profile).associateBy { it.id.value }
-
-        return carts.mapNotNull { cart ->  // 상품·크리에이터 없으면 제외
-            val product = products[cart.productId] ?: return@mapNotNull null
-            val creator = creators[product.creatorId] ?: return@mapNotNull null
-            CartRow(cart, product, creator)
-        }
-    }
-
-    /** 유저·상품 조합의 장바구니 항목 조회 */
-    override suspend fun findCartItem(userId: Int, productId: Int): CartDao? {
-        return CartDao.find {
-            (CartTable.userId eq userId) and (CartTable.productId eq productId)
-        }.singleOrNull()
-    }
-
-    /** 유저 장바구니 항목 수 */
-    override suspend fun countCartItems(userId: Int): Int {
-        return CartDao.find { CartTable.userId eq userId }.count().toInt()
     }
 }

@@ -41,7 +41,7 @@ class UserSessionRepositoryImpl : UserSessionRepository {
             .firstOrNull()
     }
 
-    /** 유저의 세션 전체 목록 조회 */
+    /** 사용자의 세션 전체 목록 조회 */
     override suspend fun findUserSessions(userId: Int): List<UserSessionDao> {
         return UserSessionDao.find { UserSessionTable.userId eq userId }
             .orderBy(UserSessionTable.lastActive to SortOrder.DESC, UserSessionTable.id to SortOrder.DESC)  // 최신순
@@ -121,7 +121,7 @@ class UserSessionRepositoryImpl : UserSessionRepository {
         return removed
     }
 
-    /** 유저 세션 전부 삭제 */
+    /** 사용자 세션 전부 삭제 */
     override suspend fun deleteAllByUser(userId: Int): Int {
         return UserSessionTable.deleteWhere { UserSessionTable.userId eq userId }
     }

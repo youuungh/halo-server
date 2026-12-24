@@ -14,7 +14,6 @@ import org.jetbrains.exposed.v1.jdbc.update
 import java.math.BigDecimal
 
 class SubscriptionPlanRepositoryImpl : SubscriptionPlanRepository {
-
     /** 크리에이터의 구독 플랜 생성 */
     override suspend fun createPlan(
         creatorId: Int,
@@ -31,51 +30,6 @@ class SubscriptionPlanRepositoryImpl : SubscriptionPlanRepository {
             this.description = description
             this.price = price
             this.benefits = benefits
-        }
-    }
-
-    /** 플랜 부분 수정 */
-    override suspend fun updatePlan(
-        planId: Int,
-        name: String?,
-        description: String?,
-        price: BigDecimal?,
-        benefits: String?,
-        isActive: Boolean?
-    ): Boolean {
-        val now = nowUtc()
-
-        return SubscriptionPlanTable.update({ SubscriptionPlanTable.id eq planId }) {
-            name?.let { value -> it[SubscriptionPlanTable.name] = value }  // null은 유지
-            description?.let { value -> it[SubscriptionPlanTable.description] = value }
-            price?.let { value -> it[SubscriptionPlanTable.price] = value }
-            benefits?.let { value -> it[SubscriptionPlanTable.benefits] = value }
-            isActive?.let { value -> it[SubscriptionPlanTable.isActive] = value }
-            it[updatedAt] = now
-        } > 0
-    }
-
-    /** 삭제됨 표시와 비활성화로 플랜 삭제 */
-    override suspend fun deletePlan(planId: Int): Boolean {
-        val now = nowUtc()
-
-        return SubscriptionPlanTable.update({ SubscriptionPlanTable.id eq planId }) {
-            it[isActive] = false
-            it[isDeleted] = true
-            it[updatedAt] = now
-        } > 0
-    }
-
-    /** 크리에이터 해제용 플랜 비활성화 */
-    override suspend fun deactivatePlansByCreator(creatorId: Int): Int {
-        val now = nowUtc()
-
-        return SubscriptionPlanTable.update({
-            (SubscriptionPlanTable.creatorId eq creatorId) and
-                    (SubscriptionPlanTable.isActive eq true)
-        }) {
-            it[isActive] = false
-            it[updatedAt] = now
         }
     }
 
@@ -155,5 +109,50 @@ class SubscriptionPlanRepositoryImpl : SubscriptionPlanRepository {
             (SubscriptionPlanTable.creatorId eq creatorId) and
                     (SubscriptionPlanTable.isActive eq true)
         }.count().toInt()
+    }
+
+    /** 플랜 부분 수정 */
+    override suspend fun updatePlan(
+        planId: Int,
+        name: String?,
+        description: String?,
+        price: BigDecimal?,
+        benefits: String?,
+        isActive: Boolean?
+    ): Boolean {
+        val now = nowUtc()
+
+        return SubscriptionPlanTable.update({ SubscriptionPlanTable.id eq planId }) {
+            name?.let { value -> it[SubscriptionPlanTable.name] = value }  // null은 유지
+            description?.let { value -> it[SubscriptionPlanTable.description] = value }
+            price?.let { value -> it[SubscriptionPlanTable.price] = value }
+            benefits?.let { value -> it[SubscriptionPlanTable.benefits] = value }
+            isActive?.let { value -> it[SubscriptionPlanTable.isActive] = value }
+            it[updatedAt] = now
+        } > 0
+    }
+
+    /** 삭제됨 표시와 비활성화로 플랜 삭제 */
+    override suspend fun deletePlan(planId: Int): Boolean {
+        val now = nowUtc()
+
+        return SubscriptionPlanTable.update({ SubscriptionPlanTable.id eq planId }) {
+            it[isActive] = false
+            it[isDeleted] = true
+            it[updatedAt] = now
+        } > 0
+    }
+
+    /** 크리에이터 해제용 플랜 비활성화 */
+    override suspend fun deactivatePlansByCreator(creatorId: Int): Int {
+        val now = nowUtc()
+
+        return SubscriptionPlanTable.update({
+            (SubscriptionPlanTable.creatorId eq creatorId) and
+                    (SubscriptionPlanTable.isActive eq true)
+        }) {
+            it[isActive] = false
+            it[updatedAt] = now
+        }
     }
 }

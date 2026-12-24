@@ -142,7 +142,7 @@ internal fun Application.configureStatusPages() {
             )
         }
 
-        // HTTP Status 처리(본문 없는 응답만 공통 문구)
+        // 본문 없는 상태 코드 응답만 공통 문구
 
         status(HttpStatusCode.Unauthorized) { status ->
             if (content is OutgoingContent.NoContent) {

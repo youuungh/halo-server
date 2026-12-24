@@ -33,6 +33,12 @@ class GoogleTokenVerifier : SocialTokenVerifier {
             .build()
     }
 
+    companion object {
+        private const val GOOGLE_JWKS_URL = "https://www.googleapis.com/oauth2/v3/certs"
+        private val GOOGLE_ISSUERS = arrayOf("https://accounts.google.com", "accounts.google.com")
+        private const val CLOCK_SKEW_LEEWAY_SECONDS = 60L
+    }
+
     override suspend fun verify(token: String): SocialIdentity = withContext(Dispatchers.IO) {
         val verified = try {
             val keyId = JWT.decode(token).keyId
@@ -40,15 +46,15 @@ class GoogleTokenVerifier : SocialTokenVerifier {
             JWT.require(Algorithm.RSA256(publicKey, null))
                 .withAudience(clientId)  // 앱 serverClientId와 동일
                 .withIssuer(*GOOGLE_ISSUERS)
-                // 서버 - 구글 시계 오차 허용
+                // 서버와 구글 시계 오차 허용
                 .acceptLeeway(CLOCK_SKEW_LEEWAY_SECONDS)
                 .build()
                 .verify(token)
         } catch (e: JWTVerificationException) {
-            logger.warn("구글 idToken 검증 실패: ${e.message}")
+            logger.warn("구글 idToken 검증 실패: {}", e.message)
             throw InvalidCredentialsException(Errors.User.INVALID_SOCIAL_TOKEN)
         } catch (e: JwkException) {
-            logger.warn("구글 JWKS 키 조회 실패: ${e.message}")
+            logger.warn("구글 JWKS 키 조회 실패: {}", e.message)
             throw InvalidCredentialsException(Errors.User.INVALID_SOCIAL_TOKEN)
         }
 
@@ -66,11 +72,5 @@ class GoogleTokenVerifier : SocialTokenVerifier {
             name = verified.getClaim("name").asString(),
             picture = verified.getClaim("picture").asString()
         )
-    }
-
-    companion object {
-        private const val GOOGLE_JWKS_URL = "https://www.googleapis.com/oauth2/v3/certs"
-        private val GOOGLE_ISSUERS = arrayOf("https://accounts.google.com", "accounts.google.com")
-        private const val CLOCK_SKEW_LEEWAY_SECONDS = 60L
     }
 }

@@ -16,7 +16,6 @@ import org.jetbrains.exposed.v1.jdbc.batchInsert
 import org.jetbrains.exposed.v1.jdbc.update
 
 class NotificationRepositoryImpl : NotificationRepository {
-
     /** 알림 생성 */
     override suspend fun createNotification(
         recipientId: Int,
@@ -71,6 +70,65 @@ class NotificationRepositoryImpl : NotificationRepository {
         }
 
         return insertedRows.map { NotificationDao.wrapRow(it) }
+    }
+
+    /** metadata 일치 최신 알림 조회 */
+    override suspend fun findActiveByMetadata(metadata: String): NotificationDao? {
+        return NotificationDao.find {
+            (NotificationTable.metadata eq metadata) and
+                    (NotificationTable.isActive eq true)
+        }
+            .orderBy(NotificationTable.createdAt to SortOrder.DESC, NotificationTable.id to SortOrder.DESC)
+            .limit(1)
+            .firstOrNull()
+    }
+
+    /** metadata 목록의 알림 전부 조회 */
+    override suspend fun findActiveByMetadataList(metadataList: List<String>): List<NotificationDao> {
+        if (metadataList.isEmpty()) return emptyList()
+
+        return NotificationDao.find {
+            (NotificationTable.metadata inList metadataList.distinct()) and  // 중복 metadata 제거
+                    (NotificationTable.isActive eq true)
+        }.toList()
+    }
+
+    /** 수신자의 알림 목록 조회 */
+    override suspend fun findUserNotifications(
+        userId: Int,
+        isRead: Boolean?,
+        cursor: PageCursor?,
+        limit: Int
+    ): List<NotificationDao> {
+        var query = (NotificationTable.recipientId eq userId) and (NotificationTable.isActive eq true)
+
+        if (isRead != null) {
+            query = query and (NotificationTable.isRead eq isRead)
+        }
+        if (cursor != null) {
+            query = query and afterNewest(NotificationTable.createdAt, NotificationTable.id, cursor)
+        }
+
+        return NotificationDao.find { query }
+            .orderBy(NotificationTable.createdAt to SortOrder.DESC, NotificationTable.id to SortOrder.DESC)  // 최신순
+            .limit(limit)
+            .toList()
+    }
+
+    /** 수신자의 안읽은 알림 수 */
+    override suspend fun countUnreadNotifications(userId: Int): Int {
+        return countTotalNotifications(userId, isRead = false)
+    }
+
+    /** 수신자의 알림 수 */
+    override suspend fun countTotalNotifications(userId: Int, isRead: Boolean?): Int {
+        var query = (NotificationTable.recipientId eq userId) and (NotificationTable.isActive eq true)
+
+        if (isRead != null) {
+            query = query and (NotificationTable.isRead eq isRead)
+        }
+
+        return NotificationDao.find { query }.count().toInt()
     }
 
     /** 본인 수신 알림 읽음 처리 */
@@ -137,75 +195,6 @@ class NotificationRepositoryImpl : NotificationRepository {
         return true
     }
 
-    /** 탈퇴 정리용 알림 비활성화 */
-    override suspend fun deleteAllByUser(userId: Int): Int {
-        return NotificationTable.update({
-            (NotificationTable.recipientId eq userId) and (NotificationTable.isActive eq true)
-        }) {
-            it[isActive] = false
-            it[updatedAt] = nowUtc()
-        }
-    }
-
-    /** metadata 일치 최신 알림 조회 */
-    override suspend fun findActiveByMetadata(metadata: String): NotificationDao? {
-        return NotificationDao.find {
-            (NotificationTable.metadata eq metadata) and
-                    (NotificationTable.isActive eq true)
-        }
-            .orderBy(NotificationTable.createdAt to SortOrder.DESC, NotificationTable.id to SortOrder.DESC)
-            .limit(1)
-            .firstOrNull()
-    }
-
-    /** metadata 목록의 알림 전부 조회 */
-    override suspend fun findActiveByMetadataList(metadataList: List<String>): List<NotificationDao> {
-        if (metadataList.isEmpty()) return emptyList()
-
-        return NotificationDao.find {
-            (NotificationTable.metadata inList metadataList.distinct()) and  // 중복 metadata 제거
-                    (NotificationTable.isActive eq true)
-        }.toList()
-    }
-
-    /** 수신자의 알림 목록 조회 */
-    override suspend fun findUserNotifications(
-        userId: Int,
-        isRead: Boolean?,
-        cursor: PageCursor?,
-        limit: Int
-    ): List<NotificationDao> {
-        var query = (NotificationTable.recipientId eq userId) and (NotificationTable.isActive eq true)
-
-        if (isRead != null) {
-            query = query and (NotificationTable.isRead eq isRead)
-        }
-        if (cursor != null) {
-            query = query and afterNewest(NotificationTable.createdAt, NotificationTable.id, cursor)
-        }
-
-        return NotificationDao.find { query }
-            .orderBy(NotificationTable.createdAt to SortOrder.DESC, NotificationTable.id to SortOrder.DESC)  // 최신순
-            .limit(limit)
-            .toList()
-    }
-
-    /** 수신자의 안읽은 알림 수 */
-    override suspend fun countUnreadNotifications(userId: Int): Int {
-        return countTotalNotifications(userId, isRead = false)
-    }
-
-    /** 수신자의 알림 수 */
-    override suspend fun countTotalNotifications(userId: Int, isRead: Boolean?): Int {
-        var query = (NotificationTable.recipientId eq userId) and (NotificationTable.isActive eq true)
-
-        if (isRead != null) {
-            query = query and (NotificationTable.isRead eq isRead)
-        }
-
-        return NotificationDao.find { query }.count().toInt()
-    }
-
     /** 오래된 알림 일괄 비활성화 */
     override suspend fun deactivateOlderThan(cutoff: LocalDateTime): Int {
         val now = nowUtc()
@@ -226,6 +215,16 @@ class NotificationRepositoryImpl : NotificationRepository {
                     (NotificationTable.targetType eq targetType) and
                     (NotificationTable.targetId eq targetId) and
                     (NotificationTable.isActive eq true)
+        }) {
+            it[isActive] = false
+            it[updatedAt] = nowUtc()
+        }
+    }
+
+    /** 탈퇴 정리용 알림 비활성화 */
+    override suspend fun deleteAllByUser(userId: Int): Int {
+        return NotificationTable.update({
+            (NotificationTable.recipientId eq userId) and (NotificationTable.isActive eq true)
         }) {
             it[isActive] = false
             it[updatedAt] = nowUtc()

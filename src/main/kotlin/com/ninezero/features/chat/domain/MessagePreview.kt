@@ -12,18 +12,18 @@ fun createMessagePreview(
         !content.isNullOrBlank() -> content.take(50)
         messageType == ChatMessageType.IMAGE -> {
             val count = mediaAttachments?.size ?: 1
-            if (count > 1) "[이미지 ${count}장]" else "[이미지]"
+            if (count > 1) "사진 ${count}장을 보냈습니다" else "사진을 보냈습니다"
         }
         messageType == ChatMessageType.VIDEO -> {
             val count = mediaAttachments?.size ?: 1
-            if (count > 1) "[비디오 ${count}개]" else "[비디오]"
+            if (count > 1) "동영상 ${count}개를 보냈습니다" else "동영상을 보냈습니다"
         }
         messageType == ChatMessageType.FILE -> {
             val count = mediaAttachments?.size ?: 1
-            if (count > 1) "[파일 ${count}개]" else "[파일]"
+            if (count > 1) "파일 ${count}개를 보냈습니다" else "파일을 보냈습니다"
         }
-        messageType == ChatMessageType.PRODUCT_LINK -> "[상품]"
-        messageType == ChatMessageType.POST_LINK -> "[포스트]"
-        else -> "[메시지]"
+        messageType == ChatMessageType.PRODUCT_LINK -> "상품을 공유했습니다"
+        messageType == ChatMessageType.POST_LINK -> "포스트를 공유했습니다"
+        else -> "메시지를 보냈습니다"
     }
 }

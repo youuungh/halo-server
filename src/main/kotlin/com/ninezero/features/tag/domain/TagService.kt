@@ -1,7 +1,6 @@
 package com.ninezero.features.tag.domain
 
 import com.ninezero.core.common.config.TagTargetType
-import com.ninezero.core.common.config.UserRole
 import com.ninezero.core.common.exception.ConflictException
 import com.ninezero.core.common.exception.CreatorOnlyException
 import com.ninezero.core.common.exception.Errors
@@ -26,7 +25,7 @@ class TagService(
 
         val tag = query {
             val user = userRepository.findUserById(creatorId)
-            if (user?.role != UserRole.CREATOR && user?.role != UserRole.ADMIN) {
+            if (user?.role?.isCreatorOrAdmin != true) {
                 throw CreatorOnlyException(Errors.Tag.ONLY_CREATOR_CAN_MANAGE_TAGS)
             }
 

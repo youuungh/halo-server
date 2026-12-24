@@ -8,21 +8,20 @@ import org.jetbrains.exposed.v1.core.eq
 import org.jetbrains.exposed.v1.jdbc.deleteWhere
 
 class SocialAccountRepositoryImpl : SocialAccountRepository {
-
-    /** 소셜 계정에 연결된 userId 조회 */
-    override suspend fun findUserIdByProvider(provider: SocialProvider, providerUserId: String): Int? {
-        return SocialAccountDao.find {
-            (SocialAccountTable.provider eq provider) and (SocialAccountTable.providerUserId eq providerUserId)
-        }.firstOrNull()?.userId
-    }
-
-    /** 유저에 소셜 계정 연결 생성 */
+    /** 사용자에 소셜 계정 연결 생성 */
     override suspend fun create(userId: Int, provider: SocialProvider, providerUserId: String): SocialAccountDao {
         return SocialAccountDao.new {
             this.userId = userId
             this.provider = provider
             this.providerUserId = providerUserId
         }
+    }
+
+    /** 소셜 계정에 연결된 userId 조회 */
+    override suspend fun findUserIdByProvider(provider: SocialProvider, providerUserId: String): Int? {
+        return SocialAccountDao.find {
+            (SocialAccountTable.provider eq provider) and (SocialAccountTable.providerUserId eq providerUserId)
+        }.firstOrNull()?.userId
     }
 
     /** 탈퇴 정리용 소셜 연결 삭제 */

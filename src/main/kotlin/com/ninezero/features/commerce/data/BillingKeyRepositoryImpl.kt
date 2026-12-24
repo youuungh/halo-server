@@ -7,20 +7,6 @@ import org.jetbrains.exposed.v1.core.and
 import org.jetbrains.exposed.v1.core.eq
 
 class BillingKeyRepositoryImpl : BillingKeyRepository {
-
-    /** 유저의 ACTIVE 빌링키 조회 */
-    override suspend fun findActiveByUserId(userId: Int): BillingKeyDao? =
-        BillingKeyDao.find {
-            (BillingKeyTable.userId eq userId) and (BillingKeyTable.status eq BillingKeyStatus.ACTIVE)
-        }.firstOrNull()
-
-    /** 유저의 ACTIVE 빌링키 전부 DELETED */
-    override suspend fun deactivateAll(userId: Int) {
-        BillingKeyDao.find {
-            (BillingKeyTable.userId eq userId) and (BillingKeyTable.status eq BillingKeyStatus.ACTIVE)
-        }.forEach { it.status = BillingKeyStatus.DELETED }  // 상태만 DELETED
-    }
-
     /** 빌링키 생성 */
     override suspend fun create(
         userId: Int,
@@ -40,5 +26,18 @@ class BillingKeyRepositoryImpl : BillingKeyRepository {
         this.cardType = cardType
         this.ownerType = ownerType
         this.authenticatedAt = authenticatedAt
+    }
+
+    /** 사용자의 ACTIVE 빌링키 조회 */
+    override suspend fun findActiveByUserId(userId: Int): BillingKeyDao? =
+        BillingKeyDao.find {
+            (BillingKeyTable.userId eq userId) and (BillingKeyTable.status eq BillingKeyStatus.ACTIVE)
+        }.firstOrNull()
+
+    /** 사용자의 ACTIVE 빌링키 전부 DELETED */
+    override suspend fun deactivateAll(userId: Int) {
+        BillingKeyDao.find {
+            (BillingKeyTable.userId eq userId) and (BillingKeyTable.status eq BillingKeyStatus.ACTIVE)
+        }.forEach { it.status = BillingKeyStatus.DELETED }  // 상태만 DELETED
     }
 }

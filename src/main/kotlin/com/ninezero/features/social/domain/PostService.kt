@@ -55,7 +55,7 @@ class PostService(
 ) {
     private val logger = logger()
 
-    // =====  포스트 생성 =====
+    // ===== 포스트 생성 =====
 
     suspend fun createPost(userId: Int, request: PostRequest): PostResponse {
         val content = request.content.trim()
@@ -88,7 +88,7 @@ class PostService(
                 ?: throw UserNotFoundException(Errors.User.USER_NOT_FOUND)
 
             if (request.requiredTier != SubscriptionPlanTier.FREE) {
-                if (user.role != UserRole.CREATOR && user.role != UserRole.ADMIN) {
+                if (!user.role.isCreatorOrAdmin) {
                     throw CreatorOnlyException(Errors.Social.Post.CREATOR_ONLY_CONTENT)
                 }
                 // 활성 플랜 없는 등급은 게시 차단
@@ -98,7 +98,7 @@ class PostService(
                 }
             }
 
-            val isCreator = user.role == UserRole.CREATOR || user.role == UserRole.ADMIN
+            val isCreator = user.role.isCreatorOrAdmin
             val contextType = if (isCreator) PostContextType.CREATOR_FEED else PostContextType.GENERAL
             val creatorId = if (isCreator) userId else null
 
@@ -137,13 +137,15 @@ class PostService(
         cacheService.invalidatePostCaches(post.id.value, userId, communityCreatorId = null)
 
         if (post.contextType == PostContextType.CREATOR_FEED) {
-            launchNewPostNotifications(coroutineScope, followRepository, notificationSender, userId, response.author.username, post.id.value)
+            launchNewPostNotifications(
+                coroutineScope, followRepository, notificationSender, userId, response.author.username, post.id.value
+            )
         }
 
         return response
     }
 
-    // =====  포스트 조회 =====
+    // ===== 포스트 조회 =====
 
     suspend fun getPostById(postId: Int, currentUserId: Int?): PostResponse {
         val cacheKey = CacheKeys.post(postId, currentUserId)
@@ -189,7 +191,13 @@ class PostService(
             val isLiked = currentUserId?.let { likeRepository.isLiked(it, LikeType.POST, post.id.value) } ?: false
             val isBookmarked = currentUserId?.let { bookmarkRepository.isBookmarked(it, BookmarkTargetType.POST, post.id.value) } ?: false
             val mediaItems = batchLoadPostMediaItems(listOf(post.id.value))[post.id.value] ?: emptyList()
-            post.toPostResponse(author = author, isLiked = isLiked, isBookmarked = isBookmarked, canAccess = canAccess, mediaItems = mediaItems)
+            post.toPostResponse(
+                author = author,
+                isLiked = isLiked,
+                isBookmarked = isBookmarked,
+                canAccess = canAccess,
+                mediaItems = mediaItems
+            )
         }
 
         cacheService.setJson(cacheKey, response, ttl = 5.minutes)
@@ -197,7 +205,7 @@ class PostService(
         return response
     }
 
-    // =====  포스트 수정 =====
+    // ===== 포스트 수정 =====
 
     suspend fun updatePost(postId: Int, userId: Int, request: UpdatePostRequest): PostResponse {
         val content = request.content.trim()
@@ -237,7 +245,12 @@ class PostService(
             val isBookmarked = bookmarkRepository.isBookmarked(userId, BookmarkTargetType.POST, existingPost.id.value)
             val mediaItems = batchLoadPostMediaItems(listOf(existingPost.id.value))[existingPost.id.value] ?: emptyList()
 
-            val postResponse = existingPost.toPostResponse(author = author, isLiked = isLiked, isBookmarked = isBookmarked, mediaItems = mediaItems)
+            val postResponse = existingPost.toPostResponse(
+                author = author,
+                isLiked = isLiked,
+                isBookmarked = isBookmarked,
+                mediaItems = mediaItems
+            )
             postResponse to existingPost.communityCreatorId
         }
 
@@ -246,7 +259,7 @@ class PostService(
         return response
     }
 
-    // =====  포스트 삭제 =====
+    // ===== 포스트 삭제 =====
 
     /** 포스트 삭제와 파일 회수 */
     suspend fun deletePost(postId: Int, userId: Int) {
@@ -279,12 +292,12 @@ class PostService(
         }
     }
 
-    // =====  피드 고정 =====
+    // ===== 피드 고정 =====
 
     suspend fun togglePinPostInFeed(postId: Int, creatorId: Int): PinToggleResponse {
         val isPinned = query {
             val user = userRepository.findUserById(creatorId)
-            if (user?.role != UserRole.CREATOR && user?.role != UserRole.ADMIN) {
+            if (user?.role?.isCreatorOrAdmin != true) {
                 throw CreatorOnlyException(Errors.Social.Pin.ONLY_CREATOR_CAN_PIN)
             }
 
@@ -333,7 +346,6 @@ class PostService(
             val users = userRepository.findUsersByIds(userIds)
             val userMap = users.associateBy { it.id.value }
 
-            val postIds = posts.map { it.id.value }
             val statusMaps = buildPostStatusMaps(currentUserId, posts)
 
             val postResponses = posts.mapNotNull { post ->
@@ -352,7 +364,7 @@ class PostService(
         return response
     }
 
-    // =====  프로필 섹션 =====
+    // ===== 프로필 섹션 =====
 
     suspend fun getCreatorProfileSections(
         creatorId: Int,
@@ -415,7 +427,6 @@ class PostService(
             val users = userRepository.findUsersByIds(userIds)
             val userMap = users.associateBy { it.id.value }
 
-            val allPostIds = allPostsList.map { it.id.value }
             val statusMaps = buildPostStatusMaps(currentUserId, allPostsList)
 
             val pinnedPostResponses = pinnedPosts.mapNotNull { post ->
@@ -468,7 +479,7 @@ class PostService(
         return response
     }
 
-    // =====  포스트 목록 =====
+    // ===== 포스트 목록 =====
 
     suspend fun getUserPosts(
         targetUserId: Int,
@@ -493,7 +504,6 @@ class PostService(
                     followRepository.isFollowing(currentUserId, targetUserId) else null
             ) ?: throw UserNotFoundException(Errors.User.USER_INFO_NOT_FOUND)
 
-            val postIds = posts.map { it.id.value }
             val statusMaps = buildPostStatusMaps(currentUserId, posts)
 
             val postResponses = posts.map { post -> statusMaps.toResponse(post, author) }
@@ -517,7 +527,7 @@ class PostService(
             val postIds = tagRepository.findSectionPostIds(tagId = tagId, page = validPage, limit = validLimit)
             val totalCount = tagRepository.countSectionPosts(tagId)
 
-            // 차단 유저 글은 태그 목록에서도 제외
+            // 차단 사용자 글은 태그 목록에서도 제외
             val blockedIds = if (currentUserId != null) blockedUserRepository.findBlockRelatedUserIds(currentUserId) else emptySet()
             val posts = if (postIds.isNotEmpty()) {
                 postRepository.findPostsByIds(postIds).filter { it.userId !in blockedIds }
@@ -543,7 +553,7 @@ class PostService(
         }
     }
 
-    // =====  관리자 조회 =====
+    // ===== 관리자 조회 =====
 
     suspend fun getAdminPosts(page: Int, limit: Int = Constants.DEFAULT_PAGE_LIMIT): PaginatedResponse<AdminPostResponse> {
         val (validPage, validLimit) = validatePaginationParams(page, limit)
@@ -574,9 +584,9 @@ class PostService(
         }
     }
 
-    // =====  접근 판정 =====
+    // ===== 접근 판정 =====
 
-    /** 비로그인(null)은 공개 글만 */
+    /** 비로그인은 공개 글만 */
     suspend fun checkPostAccess(userId: Int?, post: PostDao): Boolean {
         // 잠금 글이고 본인·크리에이터 아닐 때만 구독 조회
         val viewerTier = if (
@@ -626,7 +636,7 @@ class PostService(
         }
     }
 
-    // =====  공통 보조 =====
+    // ===== 공통 보조 =====
 
     internal data class PostStatusMaps(
         val likeStatusMap: Map<Int, Boolean>,

@@ -95,6 +95,50 @@ class CouponRedemptionService(
         return CouponValidationResult.Valid(discount, coupon.creatorId, coupon.type)
     }
 
+    suspend fun useCouponInTransaction(userId: Int, couponCode: String, orderId: Int) {
+        val coupon = couponRepository.findByCode(couponCode)
+            ?: throw NotFoundException(Errors.Coupon.COUPON_NOT_FOUND)
+
+        val userCoupon = userCouponRepository.findByUserIdAndCouponIdForUpdate(userId, coupon.id.value)
+            ?: throw NotFoundException(Errors.Coupon.USER_COUPON_NOT_FOUND)
+
+        // 소비 시점 재검증
+        if (userCoupon.status != UserCouponStatus.AVAILABLE) {
+            throw ConflictException(Errors.Coupon.COUPON_ALREADY_USED)
+        }
+        if (userCoupon.useCount >= coupon.maxUseCount) {
+            throw ConflictException(Errors.Coupon.COUPON_MAX_USE_EXCEEDED)
+        }
+
+        val useCountAfter = userCoupon.useCount + 1
+        userCouponRepository.incrementUseCount(userCoupon.id.value)
+
+        if (useCountAfter >= coupon.maxUseCount) {
+            userCouponRepository.markAsUsed(userCoupon.id.value, orderId)
+        }
+    }
+
+    suspend fun refundCouponInTransaction(userId: Int, couponCode: String) {
+        val coupon = couponRepository.findByCode(couponCode)
+        val userCoupon = coupon?.let { userCouponRepository.findByUserIdAndCouponIdForUpdate(userId, it.id.value) }
+
+        // 탈퇴로 지워진 쿠폰은 복구 없이 취소 진행
+        if (coupon == null || userCoupon == null) {
+            logger.warn("쿠폰 복구 대상 없음: userId={}, couponCode={}", userId, couponCode)
+            return
+        }
+
+        userCouponRepository.refund(userCoupon.id.value, coupon.maxUseCount)
+    }
+
+    suspend fun expireUserCoupons(): Int {
+        val now = nowUtc()
+
+        return query {
+            userCouponRepository.expireUserCoupons(now)
+        }
+    }
+
     private fun validateCouponUsage(
         coupon: CouponDao,
         userCoupon: UserCouponDao?,
@@ -151,50 +195,6 @@ class CouponRedemptionService(
                 // TODO
                 true
             }
-        }
-    }
-
-    suspend fun useCouponInTransaction(userId: Int, couponCode: String, orderId: Int) {
-        val coupon = couponRepository.findByCode(couponCode)
-            ?: throw NotFoundException(Errors.Coupon.COUPON_NOT_FOUND)
-
-        val userCoupon = userCouponRepository.findByUserIdAndCouponIdForUpdate(userId, coupon.id.value)
-            ?: throw NotFoundException(Errors.Coupon.USER_COUPON_NOT_FOUND)
-
-        // 소비 시점 재검증
-        if (userCoupon.status != UserCouponStatus.AVAILABLE) {
-            throw ConflictException(Errors.Coupon.COUPON_ALREADY_USED)
-        }
-        if (userCoupon.useCount >= coupon.maxUseCount) {
-            throw ConflictException(Errors.Coupon.COUPON_MAX_USE_EXCEEDED)
-        }
-
-        val useCountAfter = userCoupon.useCount + 1
-        userCouponRepository.incrementUseCount(userCoupon.id.value)
-
-        if (useCountAfter >= coupon.maxUseCount) {
-            userCouponRepository.markAsUsed(userCoupon.id.value, orderId)
-        }
-    }
-
-    suspend fun refundCouponInTransaction(userId: Int, couponCode: String) {
-        val coupon = couponRepository.findByCode(couponCode)
-        val userCoupon = coupon?.let { userCouponRepository.findByUserIdAndCouponIdForUpdate(userId, it.id.value) }
-
-        // 탈퇴로 지워진 쿠폰은 복구 없이 취소 진행
-        if (coupon == null || userCoupon == null) {
-            logger.warn("쿠폰 복구 대상 없음: userId={}, couponCode={}", userId, couponCode)
-            return
-        }
-
-        userCouponRepository.refund(userCoupon.id.value, coupon.maxUseCount)
-    }
-
-    suspend fun expireUserCoupons(): Int {
-        val now = nowUtc()
-
-        return query {
-            userCouponRepository.expireUserCoupons(now)
         }
     }
 }

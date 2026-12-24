@@ -155,7 +155,12 @@ class PostMediaService(
                 val isBookmarked = bookmarkRepository.isBookmarked(userId, BookmarkTargetType.POST, updatedPost.id.value)
                 val mediaItems = batchLoadPostMediaItems(listOf(updatedPost.id.value))[updatedPost.id.value] ?: emptyList()
 
-                val postResponse = updatedPost.toPostResponse(author = author, isLiked = isLiked, isBookmarked = isBookmarked, mediaItems = mediaItems)
+                val postResponse = updatedPost.toPostResponse(
+                    author = author,
+                    isLiked = isLiked,
+                    isBookmarked = isBookmarked,
+                    mediaItems = mediaItems
+                )
                 postResponse to post.communityCreatorId
             }
 
@@ -172,7 +177,7 @@ class PostMediaService(
         }
     }
 
-    // =====  공통 보조 =====
+    // ===== 공통 보조 =====
 
     /** 트랜잭션 밖에서 부르는 직접 업로드 확인 */
     private suspend fun verifyVideoUploads(

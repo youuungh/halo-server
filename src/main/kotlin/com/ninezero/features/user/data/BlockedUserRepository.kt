@@ -5,12 +5,8 @@ import com.ninezero.core.database.entities.user.BlockedUserDao
 
 interface BlockedUserRepository {
 
-    // 차단 생성·삭제
+    // 차단 생성
     suspend fun createBlock(userId: Int, blockedUserId: Int): BlockedUserDao?
-    suspend fun deleteBlock(userId: Int, blockedUserId: Int): Boolean
-
-    // 탈퇴 정리
-    suspend fun deleteAllInvolvingUser(userId: Int): Int
 
     // 차단 조회
     suspend fun isBlocked(userId: Int, blockedUserId: Int): Boolean
@@ -20,4 +16,10 @@ interface BlockedUserRepository {
     suspend fun findBlockRelatedUserIds(userId: Int): Set<Int>
     suspend fun findBlockRelations(userId: Int): Pair<Set<Int>, Set<Int>>
     suspend fun findBlockedUsers(userId: Int, cursor: PageCursor?, limit: Int): List<BlockedUserDao>
+
+    // 차단 삭제
+    suspend fun deleteBlock(userId: Int, blockedUserId: Int): Boolean
+
+    // 탈퇴 정리
+    suspend fun deleteAllInvolvingUser(userId: Int): Int
 }

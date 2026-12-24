@@ -12,22 +12,19 @@ import com.ninezero.core.common.util.afterNewest
 import com.ninezero.core.common.util.afterOldest
 import com.ninezero.core.common.util.containsLikePattern
 import com.ninezero.core.common.util.toOffset
+import com.ninezero.core.common.util.utcFromNow
 import com.ninezero.core.database.entities.social.PostDao
 import com.ninezero.core.database.entities.social.PostMediaDao
 import com.ninezero.core.database.entities.social.PostMediaTable
 import com.ninezero.core.database.entities.social.PostTable
-import kotlinx.datetime.TimeZone
-import kotlinx.datetime.toLocalDateTime
 import kotlinx.serialization.json.Json
 import org.jetbrains.exposed.v1.core.*
 import org.jetbrains.exposed.v1.core.minus
 import org.jetbrains.exposed.v1.core.plus
 import org.jetbrains.exposed.v1.jdbc.*
-import kotlin.time.Clock
 import kotlin.time.Duration.Companion.hours
 
 class PostRepositoryImpl : PostRepository {
-
     /** 포스트 생성 */
     override suspend fun createPost(
         userId: Int,
@@ -75,134 +72,6 @@ class PostRepositoryImpl : PostRepository {
         }
     }
 
-    /** 포스트 수정 */
-    override suspend fun updatePost(
-        postId: Int,
-        content: String,
-        tags: List<String>
-    ): PostDao? {
-        val post = PostDao.findById(postId) ?: return null  // isActive 확인 없음, 없으면 null
-
-        post.content = content
-        post.tags = if (tags.isNotEmpty()) Json.encodeToString(tags) else null
-
-        return post
-    }
-
-    /** 포스트 삭제 */
-    override suspend fun deletePost(postId: Int): Boolean {
-        val post = PostDao.findById(postId) ?: return false
-        post.isActive = false
-        post.isBlinded = false  // 블라인드 글을 지우면 작성자 화면에서도 사라짐
-        post.isPinnedInFeed = false  // 되돌릴 수 없는 삭제라 고정 한도 반환
-        post.isPinnedInCommunity = false
-        return true
-    }
-
-    /** 크리에이터 해제용 포스트 숨김 */
-    override suspend fun hideCreatorPosts(creatorId: Int): List<Int> {
-        val postIds = PostTable
-            .select(PostTable.id)
-            .where {  // 커뮤니티 전체 + 티어 잠금 피드 글
-                (((PostTable.contextType eq PostContextType.COMMUNITY) and (PostTable.creatorId eq creatorId)) or
-                        ((PostTable.userId eq creatorId) and (PostTable.contextType eq PostContextType.CREATOR_FEED) and
-                                (PostTable.requiredTier neq SubscriptionPlanTier.FREE))) and
-                        (PostTable.isActive eq true)
-            }
-            .map { it[PostTable.id].value }
-
-        if (postIds.isEmpty()) return emptyList()
-
-        PostTable.update({ PostTable.id inList postIds }) {
-            // updatedAt 유지, 복구 오염 방지
-            it[isActive] = false
-            it[status] = PostStatus.HIDDEN  // 복구 마커
-        }
-
-        return postIds
-    }
-
-    /** 재승인 시 숨긴 포스트 복구 */
-    override suspend fun restoreCreatorHiddenPosts(creatorId: Int): List<Int> {
-        val postIds = PostTable
-            .select(PostTable.id)
-            .where {
-                (PostTable.status eq PostStatus.HIDDEN) and  // HIDDEN 마커 붙은 글만
-                        (((PostTable.contextType eq PostContextType.COMMUNITY) and (PostTable.creatorId eq creatorId)) or
-                                ((PostTable.userId eq creatorId) and (PostTable.contextType eq PostContextType.CREATOR_FEED)))
-            }
-            .map { it[PostTable.id].value }
-
-        if (postIds.isEmpty()) return emptyList()
-
-        PostTable.update({ PostTable.id inList postIds }) {
-            it[isActive] = true
-            it[status] = PostStatus.ACTIVE
-        }
-
-        return postIds
-    }
-
-    /** 탈퇴 정리용 HIDDEN 글 미디어 URL 수거 */
-    override suspend fun findHiddenCreatorPostMediaUrls(creatorId: Int): List<String> {
-        val hiddenPostIds = PostTable
-            .select(PostTable.id)
-            .where {
-                (PostTable.status eq PostStatus.HIDDEN) and  // 해제 때 숨긴 글
-                        (((PostTable.contextType eq PostContextType.COMMUNITY) and (PostTable.creatorId eq creatorId)) or
-                                ((PostTable.userId eq creatorId) and (PostTable.contextType eq PostContextType.CREATOR_FEED)))
-            }
-            .map { it[PostTable.id].value }
-
-        if (hiddenPostIds.isEmpty()) return emptyList()
-
-        return PostMediaDao.find { PostMediaTable.postId inList hiddenPostIds }
-            .flatMap { media -> listOfNotNull(media.url, media.thumbnailUrl, media.previewUrl) }  // 미디어 기록은 남기고 파일만 정리
-    }
-
-    /** 피드 고정 */
-    override suspend fun pinPostInFeed(postId: Int) {
-        PostDao.findById(postId)?.isPinnedInFeed = true
-    }
-
-    /** 피드 고정 해제 */
-    override suspend fun unpinPostInFeed(postId: Int) {
-        PostDao.findById(postId)?.isPinnedInFeed = false
-    }
-
-    /** 크리에이터의 피드 고정 포스트 목록 */
-    override suspend fun findPinnedPostsInFeed(creatorId: Int, limit: Int): List<PostDao> {
-        return PostDao.find {
-            (PostTable.creatorId eq creatorId) and
-                    (PostTable.isPinnedInFeed eq true) and
-                    (PostTable.isActive eq true)
-        }.orderBy(PostTable.createdAt to SortOrder.DESC, PostTable.id to SortOrder.DESC)  // 최신순
-            .limit(limit)
-            .toList()
-    }
-
-    /** 커뮤니티 고정 */
-    override suspend fun pinPostInCommunity(postId: Int) {
-        PostDao.findById(postId)?.isPinnedInCommunity = true
-    }
-
-    /** 커뮤니티 고정 해제 */
-    override suspend fun unpinPostInCommunity(postId: Int) {
-        PostDao.findById(postId)?.isPinnedInCommunity = false
-    }
-
-    /** 크리에이터의 커뮤니티 고정 포스트 목록 */
-    override suspend fun findPinnedPostsInCommunity(creatorId: Int, limit: Int): List<PostDao> {
-        return PostDao.find {
-            (PostTable.creatorId eq creatorId) and
-                    (PostTable.contextType eq PostContextType.COMMUNITY) and
-                    (PostTable.isPinnedInCommunity eq true) and
-                    (PostTable.isActive eq true)
-        }.orderBy(PostTable.createdAt to SortOrder.DESC, PostTable.id to SortOrder.DESC)  // 최신순
-            .limit(limit)
-            .toList()
-    }
-
     /** 포스트 조회 */
     override suspend fun findPostById(postId: Int): PostDao? {
         return PostDao.find { (PostTable.id eq postId) and (PostTable.isActive eq true) }.firstOrNull()
@@ -237,28 +106,7 @@ class PostRepositoryImpl : PostRepository {
         }.toList()
     }
 
-    /** 유저 포스트 목록·개수 공통 조건 */
-    private fun userPostsCondition(
-        userId: Int,
-        contextType: PostContextType?,
-        includeBlindedForAuthor: Boolean
-    ): Op<Boolean> {
-        // includeBlindedForAuthor = 본인 블라인드 글 포함
-        val visible = if (includeBlindedForAuthor) {
-            (PostTable.isActive eq true) or (PostTable.isBlinded eq true)
-        } else {
-            PostTable.isActive eq true
-        }
-
-        val mine = (PostTable.userId eq userId) and visible
-        return when (contextType) {
-            null -> mine
-            PostContextType.COMMUNITY -> mine and (PostTable.contextType eq PostContextType.COMMUNITY)
-            else -> mine and (PostTable.contextType neq PostContextType.COMMUNITY)
-        }
-    }
-
-    /** 유저 포스트 목록 */
+    /** 사용자 포스트 목록 */
     override suspend fun findPostsByUserId(
         userId: Int,
         cursor: PageCursor?,
@@ -326,9 +174,7 @@ class PostRepositoryImpl : PostRepository {
 
     /** 트렌딩 포스트 목록 */
     override suspend fun findTrendingPosts(hours: Int, page: Int, limit: Int): List<PostDao> {
-        val cutoffTime = Clock.System.now()
-            .minus(hours.hours)
-            .toLocalDateTime(TimeZone.UTC)
+        val cutoffTime = utcFromNow(-hours.hours)
 
         return PostDao.find {
             (PostTable.isActive eq true) and
@@ -341,17 +187,6 @@ class PostRepositoryImpl : PostRepository {
             .offset(page.toOffset(limit))
             .toList()
     }
-
-    private fun communityPostsCondition(
-        creatorId: Int,
-        excludedAuthorIds: Set<Int>
-    ): Op<Boolean> =
-        (PostTable.creatorId eq creatorId) and
-                (PostTable.contextType eq PostContextType.COMMUNITY) and
-                // 비밀글도 노출
-                (PostTable.isPinnedInCommunity eq false) and  // 고정 제외
-                (PostTable.isActive eq true) and
-                (PostTable.userId notInList excludedAuthorIds)
 
     /** 크리에이터 커뮤니티의 포스트 목록 */
     override suspend fun findCommunityPosts(
@@ -375,22 +210,6 @@ class PostRepositoryImpl : PostRepository {
         )
             .limit(limit)
             .toList()
-    }
-
-    // 좋아요·조회순 커서는 수 뒤에 id
-    private fun afterCommunityPost(sort: CommunityPostSortType, cursor: PageCursor): Op<Boolean> {
-        val countColumn = when (sort) {
-            CommunityPostSortType.LATEST -> return afterNewest(PostTable.createdAt, PostTable.id, cursor)
-            CommunityPostSortType.OLDEST -> return afterOldest(PostTable.createdAt, PostTable.id, cursor)
-            CommunityPostSortType.POPULAR -> PostTable.likeCount
-            CommunityPostSortType.MOST_VIEWED -> PostTable.viewCount
-        }
-        val count = cursor.int(0)
-        val lastId = cursor.int(1)
-        return afterCursor(
-            (countColumn less count) to (countColumn eq count),
-            (PostTable.id less lastId) to (PostTable.id eq lastId)
-        )
     }
 
     /** 크리에이터의 contextType별 포스트 목록 */
@@ -428,6 +247,84 @@ class PostRepositoryImpl : PostRepository {
             .orderBy(PostTable.createdAt to SortOrder.DESC, PostTable.id to SortOrder.DESC)  // 최신순
             .limit(limit).offset(page.toOffset(limit))
             .toList()
+    }
+
+    /** 크리에이터의 피드 고정 포스트 수 */
+    override suspend fun countPinnedPostsInFeed(creatorId: Int): Int {
+        return PostDao.find {
+            (PostTable.creatorId eq creatorId) and (PostTable.isPinnedInFeed eq true)  // isActive 무시
+        }.count().toInt()
+    }
+
+    /** 크리에이터의 커뮤니티 고정 포스트 수 */
+    override suspend fun countPinnedPostsInCommunity(creatorId: Int): Int {
+        return PostDao.find {
+            (PostTable.creatorId eq creatorId) and
+                    (PostTable.contextType eq PostContextType.COMMUNITY) and
+                    (PostTable.isPinnedInCommunity eq true)
+        }.count().toInt()
+    }
+
+    /** 사용자 포스트 수 */
+    override suspend fun countUserPosts(
+        userId: Int,
+        contextType: PostContextType?,
+        includeBlindedForAuthor: Boolean
+    ): Int = PostDao.find { userPostsCondition(userId, contextType, includeBlindedForAuthor) }
+        .count().toInt()
+
+    /** 트렌딩 포스트 수 */
+    override suspend fun countTrendingPosts(hours: Int): Long {
+        val cutoffTime = utcFromNow(-hours.hours)
+
+        return PostDao.find {
+            (PostTable.isActive eq true) and
+                    (PostTable.isSecret eq false) and
+                    (PostTable.contextType neq PostContextType.COMMUNITY) and
+                    (PostTable.createdAt greaterEq cutoffTime)
+        }.count()
+    }
+
+    /** 전체 포스트 수 */
+    override suspend fun countAllPosts(): Int {
+        return PostDao.all().count().toInt()  // 삭제·숨김 포함
+    }
+
+    /** 사용자의 포스트 수 */
+    override suspend fun countPostsByUserId(userId: Int): Int =
+        countUserPosts(userId, contextType = null, includeBlindedForAuthor = false)
+
+    /** 사용자별 포스트 수 일괄 조회 */
+    override suspend fun countPostsByUserIds(userIds: Collection<Int>): Map<Int, Int> {
+        if (userIds.isEmpty()) return emptyMap()
+
+        return PostTable.select(PostTable.userId, PostTable.id.count())
+            .where { (PostTable.userId inList userIds) and (PostTable.isActive eq true) }
+            .groupBy(PostTable.userId)  // 0인 사용자는 키 없음
+            .associate { it[PostTable.userId] to it[PostTable.id.count()].toInt() }
+    }
+
+    /** 크리에이터·컨텍스트별 포스트 수 */
+    override suspend fun countPostsByCreatorAndContext(creatorId: Int, contextType: PostContextType): Int {
+        return PostDao.find {
+            (PostTable.creatorId eq creatorId) and
+                    (PostTable.contextType eq contextType) and
+                    (PostTable.isActive eq true)
+        }.count().toInt()
+    }
+
+    /** 포스트 수정 */
+    override suspend fun updatePost(
+        postId: Int,
+        content: String,
+        tags: List<String>
+    ): PostDao? {
+        val post = PostDao.findById(postId) ?: return null  // isActive 확인 없음, 없으면 null
+
+        post.content = content
+        post.tags = if (tags.isNotEmpty()) Json.encodeToString(tags) else null
+
+        return post
     }
 
     /** 포스트 viewCount +1 */
@@ -478,70 +375,165 @@ class PostRepositoryImpl : PostRepository {
         return updated > 0
     }
 
-    // 카운트
-    /** 크리에이터의 피드 고정 포스트 수 */
-    override suspend fun countPinnedPostsInFeed(creatorId: Int): Int {
-        return PostDao.find {
-            (PostTable.creatorId eq creatorId) and (PostTable.isPinnedInFeed eq true)  // isActive 무시
-        }.count().toInt()
+    /** 포스트 삭제 */
+    override suspend fun deletePost(postId: Int): Boolean {
+        val post = PostDao.findById(postId) ?: return false
+        post.isActive = false
+        post.isBlinded = false  // 블라인드 글을 지우면 작성자 화면에서도 사라짐
+        post.isPinnedInFeed = false  // 되돌릴 수 없는 삭제라 고정 한도 반환
+        post.isPinnedInCommunity = false
+        return true
     }
 
-    /** 크리에이터의 커뮤니티 고정 포스트 수 */
-    override suspend fun countPinnedPostsInCommunity(creatorId: Int): Int {
+    /** 피드 고정 */
+    override suspend fun pinPostInFeed(postId: Int) {
+        PostDao.findById(postId)?.isPinnedInFeed = true
+    }
+
+    /** 피드 고정 해제 */
+    override suspend fun unpinPostInFeed(postId: Int) {
+        PostDao.findById(postId)?.isPinnedInFeed = false
+    }
+
+    /** 크리에이터의 피드 고정 포스트 목록 */
+    override suspend fun findPinnedPostsInFeed(creatorId: Int, limit: Int): List<PostDao> {
+        return PostDao.find {
+            (PostTable.creatorId eq creatorId) and
+                    (PostTable.isPinnedInFeed eq true) and
+                    (PostTable.isActive eq true)
+        }.orderBy(PostTable.createdAt to SortOrder.DESC, PostTable.id to SortOrder.DESC)  // 최신순
+            .limit(limit)
+            .toList()
+    }
+
+    /** 커뮤니티 고정 */
+    override suspend fun pinPostInCommunity(postId: Int) {
+        PostDao.findById(postId)?.isPinnedInCommunity = true
+    }
+
+    /** 커뮤니티 고정 해제 */
+    override suspend fun unpinPostInCommunity(postId: Int) {
+        PostDao.findById(postId)?.isPinnedInCommunity = false
+    }
+
+    /** 크리에이터의 커뮤니티 고정 포스트 목록 */
+    override suspend fun findPinnedPostsInCommunity(creatorId: Int, limit: Int): List<PostDao> {
         return PostDao.find {
             (PostTable.creatorId eq creatorId) and
                     (PostTable.contextType eq PostContextType.COMMUNITY) and
-                    (PostTable.isPinnedInCommunity eq true)
-        }.count().toInt()
+                    (PostTable.isPinnedInCommunity eq true) and
+                    (PostTable.isActive eq true)
+        }.orderBy(PostTable.createdAt to SortOrder.DESC, PostTable.id to SortOrder.DESC)  // 최신순
+            .limit(limit)
+            .toList()
     }
 
-    /** 유저 포스트 수 */
-    override suspend fun countUserPosts(
+    /** 크리에이터 해제용 포스트 숨김 */
+    override suspend fun hideCreatorPosts(creatorId: Int): List<Int> {
+        val postIds = PostTable
+            .select(PostTable.id)
+            .where {  // 커뮤니티 전체 + 티어 잠금 피드 글
+                (((PostTable.contextType eq PostContextType.COMMUNITY) and (PostTable.creatorId eq creatorId)) or
+                        ((PostTable.userId eq creatorId) and (PostTable.contextType eq PostContextType.CREATOR_FEED) and
+                                (PostTable.requiredTier neq SubscriptionPlanTier.FREE))) and
+                        (PostTable.isActive eq true)
+            }
+            .map { it[PostTable.id].value }
+
+        if (postIds.isEmpty()) return emptyList()
+
+        PostTable.update({ PostTable.id inList postIds }) {
+            // updatedAt 유지, 복구 오염 방지
+            it[isActive] = false
+            it[status] = PostStatus.HIDDEN  // 복구 마커
+        }
+
+        return postIds
+    }
+
+    /** 재승인 시 숨긴 포스트 복구 */
+    override suspend fun restoreCreatorHiddenPosts(creatorId: Int): List<Int> {
+        val postIds = PostTable
+            .select(PostTable.id)
+            .where {
+                (PostTable.status eq PostStatus.HIDDEN) and  // HIDDEN 마커 붙은 글만
+                        (((PostTable.contextType eq PostContextType.COMMUNITY) and (PostTable.creatorId eq creatorId)) or
+                                ((PostTable.userId eq creatorId) and (PostTable.contextType eq PostContextType.CREATOR_FEED)))
+            }
+            .map { it[PostTable.id].value }
+
+        if (postIds.isEmpty()) return emptyList()
+
+        PostTable.update({ PostTable.id inList postIds }) {
+            it[isActive] = true
+            it[status] = PostStatus.ACTIVE
+        }
+
+        return postIds
+    }
+
+    /** 탈퇴 정리용 HIDDEN 글 미디어 URL 수거 */
+    override suspend fun findHiddenCreatorPostMediaUrls(creatorId: Int): List<String> {
+        val hiddenPostIds = PostTable
+            .select(PostTable.id)
+            .where {
+                (PostTable.status eq PostStatus.HIDDEN) and  // 해제 때 숨긴 글
+                        (((PostTable.contextType eq PostContextType.COMMUNITY) and (PostTable.creatorId eq creatorId)) or
+                                ((PostTable.userId eq creatorId) and (PostTable.contextType eq PostContextType.CREATOR_FEED)))
+            }
+            .map { it[PostTable.id].value }
+
+        if (hiddenPostIds.isEmpty()) return emptyList()
+
+        return PostMediaDao.find { PostMediaTable.postId inList hiddenPostIds }
+            .flatMap { media -> listOfNotNull(media.url, media.thumbnailUrl, media.previewUrl) }  // 미디어 기록은 남기고 파일만 정리
+    }
+
+    /** 사용자 포스트 목록·개수 공통 조건 */
+    private fun userPostsCondition(
         userId: Int,
         contextType: PostContextType?,
         includeBlindedForAuthor: Boolean
-    ): Int = PostDao.find { userPostsCondition(userId, contextType, includeBlindedForAuthor) }
-        .count().toInt()
+    ): Op<Boolean> {
+        // includeBlindedForAuthor = 본인 블라인드 글 포함
+        val visible = if (includeBlindedForAuthor) {
+            (PostTable.isActive eq true) or (PostTable.isBlinded eq true)
+        } else {
+            PostTable.isActive eq true
+        }
 
-    /** 트렌딩 포스트 수 */
-    override suspend fun countTrendingPosts(hours: Int): Long {
-        val cutoffTime = Clock.System.now()
-            .minus(hours.hours)
-            .toLocalDateTime(TimeZone.UTC)
-
-        return PostDao.find {
-            (PostTable.isActive eq true) and
-                    (PostTable.isSecret eq false) and
-                    (PostTable.contextType neq PostContextType.COMMUNITY) and
-                    (PostTable.createdAt greaterEq cutoffTime)
-        }.count()
+        val mine = (PostTable.userId eq userId) and visible
+        return when (contextType) {
+            null -> mine
+            PostContextType.COMMUNITY -> mine and (PostTable.contextType eq PostContextType.COMMUNITY)
+            else -> mine and (PostTable.contextType neq PostContextType.COMMUNITY)
+        }
     }
 
-    /** 전체 포스트 수 */
-    override suspend fun countAllPosts(): Int {
-        return PostDao.all().count().toInt()  // 삭제·숨김 포함
-    }
+    private fun communityPostsCondition(
+        creatorId: Int,
+        excludedAuthorIds: Set<Int>
+    ): Op<Boolean> =
+        (PostTable.creatorId eq creatorId) and
+                (PostTable.contextType eq PostContextType.COMMUNITY) and
+                // 비밀글도 노출
+                (PostTable.isPinnedInCommunity eq false) and  // 고정 제외
+                (PostTable.isActive eq true) and
+                (PostTable.userId notInList excludedAuthorIds)
 
-    /** 유저의 포스트 수 */
-    override suspend fun countPostsByUserId(userId: Int): Int =
-        countUserPosts(userId, contextType = null, includeBlindedForAuthor = false)
-
-    /** 유저별 포스트 수 일괄 조회 */
-    override suspend fun countPostsByUserIds(userIds: Collection<Int>): Map<Int, Int> {
-        if (userIds.isEmpty()) return emptyMap()
-
-        return PostTable.select(PostTable.userId, PostTable.id.count())
-            .where { (PostTable.userId inList userIds) and (PostTable.isActive eq true) }
-            .groupBy(PostTable.userId)  // 0인 유저는 키 없음
-            .associate { it[PostTable.userId] to it[PostTable.id.count()].toInt() }
-    }
-
-    /** 크리에이터·컨텍스트별 포스트 수 */
-    override suspend fun countPostsByCreatorAndContext(creatorId: Int, contextType: PostContextType): Int {
-        return PostDao.find {
-            (PostTable.creatorId eq creatorId) and
-                    (PostTable.contextType eq contextType) and
-                    (PostTable.isActive eq true)
-        }.count().toInt()
+    // 좋아요·조회순 커서는 수 뒤에 id
+    private fun afterCommunityPost(sort: CommunityPostSortType, cursor: PageCursor): Op<Boolean> {
+        val countColumn = when (sort) {
+            CommunityPostSortType.LATEST -> return afterNewest(PostTable.createdAt, PostTable.id, cursor)
+            CommunityPostSortType.OLDEST -> return afterOldest(PostTable.createdAt, PostTable.id, cursor)
+            CommunityPostSortType.POPULAR -> PostTable.likeCount
+            CommunityPostSortType.MOST_VIEWED -> PostTable.viewCount
+        }
+        val count = cursor.int(0)
+        val lastId = cursor.int(1)
+        return afterCursor(
+            (countColumn less count) to (countColumn eq count),
+            (PostTable.id less lastId) to (PostTable.id eq lastId)
+        )
     }
 }

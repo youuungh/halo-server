@@ -26,6 +26,7 @@ import com.ninezero.features.social.data.PostRepository
 import com.ninezero.features.social.presentation.models.response.BookmarkItemResponse
 import com.ninezero.features.social.presentation.models.response.BookmarkListResponse
 import com.ninezero.features.social.presentation.models.response.BookmarkToggleResponse
+import com.ninezero.features.social.findMentionIds
 import com.ninezero.features.social.toCommentResponse
 import com.ninezero.features.social.toPostResponse
 import com.ninezero.features.user.data.BlockedUserRepository
@@ -133,21 +134,26 @@ class BookmarkService(
             // 차단 관계 작성자의 항목은 목록에서 제외
             val blockedUserIds = blockedUserRepository.findBlockRelatedUserIds(userId)
             // 커서는 거르기 전 마지막 행 기준
-            val (bookmarks, nextCursor) = bookmarkRepository.findUserBookmarks(userId, pageCursor, validLimit + 1, targetType, blockedUserIds)
+            val (bookmarks, nextCursor) = bookmarkRepository.findUserBookmarks(
+                userId, pageCursor, validLimit + 1, targetType, blockedUserIds
+            )
                 .toCursorPage(validLimit) { PageCursor.of(it.createdAt, it.id.value) }
 
             // 타입별 대상 ID 일괄 조회
             val postIds = bookmarks.filter { it.targetType == BookmarkTargetType.POST }.map { it.targetId }
             val commentIds = bookmarks.filter { it.targetType == BookmarkTargetType.COMMENT }.map { it.targetId }
 
-            val postMap = if (postIds.isNotEmpty()) postRepository.findPostsByIds(postIds).associateBy { it.id.value } else emptyMap()
-            val postLikeMap = if (postIds.isNotEmpty()) likeRepository.checkMultipleLikes(userId, LikeType.POST, postIds) else emptyMap()
-            val postMediaMap = if (postIds.isNotEmpty()) batchLoadPostMediaItems(postIds) else emptyMap()
-            val postAccessMap = if (postMap.isNotEmpty()) postService.checkMultiplePostAccess(userId, postMap.values.toList()) else emptyMap()
+            val postMap = postRepository.findPostsByIds(postIds).associateBy { it.id.value }
+            val postLikeMap = likeRepository.checkMultipleLikes(userId, LikeType.POST, postIds)
+            val postMediaMap = batchLoadPostMediaItems(postIds)
+            val postAccessMap = if (postMap.isNotEmpty()) {
+                postService.checkMultiplePostAccess(userId, postMap.values.toList())
+            } else emptyMap()
 
-            val commentMap = if (commentIds.isNotEmpty()) commentRepository.findCommentsByIds(commentIds).associateBy { it.id.value } else emptyMap()
-            val commentLikeMap = if (commentIds.isNotEmpty()) likeRepository.checkMultipleLikes(userId, LikeType.COMMENT, commentIds) else emptyMap()
-            val commentMediaMap = if (commentIds.isNotEmpty()) batchLoadCommentMediaItems(commentIds) else emptyMap()
+            val commentMap = commentRepository.findCommentsByIds(commentIds).associateBy { it.id.value }
+            val commentLikeMap = likeRepository.checkMultipleLikes(userId, LikeType.COMMENT, commentIds)
+            val commentMediaMap = batchLoadCommentMediaItems(commentIds)
+            val mentionIds = userRepository.findMentionIds(commentMap.values.map { it.content })
             // 삭제된 부모글도 조회
             val commentParentPosts = if (commentMap.isNotEmpty())
                 postRepository.findPostsByIdsWithDeleted(commentMap.values.map { it.postId }.distinct()).associateBy { it.id.value }
@@ -157,9 +163,10 @@ class BookmarkService(
             else emptyMap()
 
             val authorIds = (postMap.values.map { it.userId } + commentMap.values.map { it.userId }).distinct()
-            val followStatusMap = if (authorIds.isNotEmpty()) followRepository.checkMultipleFollowStatus(userId, authorIds) else emptyMap()
+            val followStatusMap = followRepository.checkMultipleFollowStatus(userId, authorIds)
             val authorMap = if (authorIds.isNotEmpty()) {
-                userRepository.findUsersByIds(authorIds).associateBy({ it.id.value }, { it.toUserSummaryResponse(isFollowing = followStatusMap[it.id.value]) })
+                userRepository.findUsersByIds(authorIds)
+                    .associateBy({ it.id.value }, { it.toUserSummaryResponse(isFollowing = followStatusMap[it.id.value]) })
             } else emptyMap()
 
             val items = bookmarks.mapNotNull { bookmark ->
@@ -188,7 +195,8 @@ class BookmarkService(
                             author = author,
                             isLiked = commentLikeMap[comment.id.value] ?: false,
                             isBookmarked = true,
-                            mediaItems = commentMediaMap[comment.id.value] ?: emptyList()
+                            mediaItems = commentMediaMap[comment.id.value] ?: emptyList(),
+                            mentionIds = mentionIds
                         )
                     }
                 } else null

@@ -69,6 +69,12 @@ object UserAgentParser {
             userAgent.contains("Windows NT 6.2") -> "Windows 8"
             userAgent.contains("Windows NT 6.1") -> "Windows 7"
             userAgent.contains("Windows") -> "Windows"
+            // 아이폰도 Mac OS X를 포함해 먼저 확인
+            userAgent.contains("iOS") || userAgent.contains("iPhone") || userAgent.contains("iPad") -> {
+                val version = Regex("OS (\\d+[._]\\d+)").find(userAgent)?.groupValues?.get(1)?.replace('_', '.')
+                "iOS ${version ?: ""}"
+            }
+
             userAgent.contains("Mac OS X") -> {
                 val version = Regex("Mac OS X (\\d+[._]\\d+)").find(userAgent)?.groupValues?.get(1)?.replace('_', '.')
                 "macOS ${version ?: ""}"
@@ -80,11 +86,6 @@ object UserAgentParser {
             }
 
             userAgent.contains("Linux") -> "Linux"
-            userAgent.contains("iOS") || userAgent.contains("iPhone") || userAgent.contains("iPad") -> {
-                val version = Regex("OS (\\d+[._]\\d+)").find(userAgent)?.groupValues?.get(1)?.replace('_', '.')
-                "iOS ${version ?: ""}"
-            }
-
             else -> "Unknown OS"
         }
     }

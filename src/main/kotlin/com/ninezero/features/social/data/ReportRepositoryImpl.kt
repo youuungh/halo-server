@@ -11,7 +11,6 @@ import org.jetbrains.exposed.v1.core.eq
 import org.jetbrains.exposed.v1.jdbc.select
 
 class ReportRepositoryImpl : ReportRepository {
-
     /** 신고 생성 */
     override suspend fun createReport(
         reporterId: Int,
@@ -26,17 +25,6 @@ class ReportRepositoryImpl : ReportRepository {
             this.targetId = targetId
         }
     }
-
-    /** 신고 여부 확인 */
-    private fun hasReported(
-        reporterId: Int,
-        targetType: ReportTargetType,
-        targetId: Int
-    ): Boolean = !ReportDao.find {
-        (ReportTable.reporterId eq reporterId) and
-                (ReportTable.targetType eq targetType) and
-                (ReportTable.targetId eq targetId)
-    }.empty()
 
     /** 신고된 대상 목록 */
     override suspend fun findReportedTargets(
@@ -74,4 +62,15 @@ class ReportRepositoryImpl : ReportRepository {
             .apply { targetType?.let { where { ReportTable.targetType eq it } } }
             .groupBy(ReportTable.targetType, ReportTable.targetId)  // 신고 수가 아닌 대상 수
             .count().toInt()
+
+    /** 신고 여부 확인 */
+    private fun hasReported(
+        reporterId: Int,
+        targetType: ReportTargetType,
+        targetId: Int
+    ): Boolean = !ReportDao.find {
+        (ReportTable.reporterId eq reporterId) and
+                (ReportTable.targetType eq targetType) and
+                (ReportTable.targetId eq targetId)
+    }.empty()
 }

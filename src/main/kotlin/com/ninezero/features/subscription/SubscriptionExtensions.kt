@@ -42,7 +42,7 @@ fun SubscriptionDao.toSubscriptionResponse(
         userId = userId,
         creatorId = creatorId,
         creatorUsername = creator.username,
-        creatorAvatarUrl = creator.avatarUrl,
+        creatorAvatarUrl = creator.avatarThumbUrl ?: creator.avatarUrl,
         creatorRole = creator.role,
         planId = planId,
         planName = planName,

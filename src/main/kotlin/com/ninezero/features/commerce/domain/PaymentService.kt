@@ -138,7 +138,7 @@ class PaymentService(
                             prepared.transactionId, it.message
                         )
                     }
-                lookup.getOrNull()?.takeIf { it.status == "DONE" } ?: run {
+                lookup.getOrNull()?.takeIf { it.isDone } ?: run {
                     // 승인 여부 불명은 5xx
                     if (isResultUnknown(result, lookup)) throw PaymentResultUnknownException()
                     throw PaymentConfirmFailedException(result.message ?: Errors.Commerce.Payment.TOSS_CONFIRM_FAILED)
@@ -151,7 +151,7 @@ class PaymentService(
         if (confirmed.totalAmount != prepared.amount || confirmed.orderId != prepared.transactionId) {
             throw PaymentAmountMismatchException(Errors.Commerce.Payment.TOSS_ORDER_MISMATCH)
         }
-        if (confirmed.status != "DONE") {
+        if (!confirmed.isDone) {
             throw PaymentConfirmFailedException(Errors.Commerce.Payment.TOSS_CONFIRM_FAILED)
         }
 
@@ -239,7 +239,7 @@ class PaymentService(
                             prepared.tossOrderId, it.message
                         )
                     }
-                lookup.getOrNull()?.takeIf { it.status == "DONE" } ?: run {
+                lookup.getOrNull()?.takeIf { it.isDone } ?: run {
                     // 청구 여부 불명은 5xx
                     if (isResultUnknown(result, lookup)) throw PaymentResultUnknownException()
                     throw PaymentConfirmFailedException(result.message ?: Errors.Commerce.Payment.TOSS_CONFIRM_FAILED)
@@ -251,7 +251,7 @@ class PaymentService(
         if (confirmed.totalAmount != prepared.amount) {
             throw PaymentAmountMismatchException(Errors.Commerce.Payment.PAYMENT_AMOUNT_MISMATCH)
         }
-        if (confirmed.status != "DONE") {
+        if (!confirmed.isDone) {
             throw PaymentConfirmFailedException(Errors.Commerce.Payment.TOSS_CONFIRM_FAILED)
         }
 

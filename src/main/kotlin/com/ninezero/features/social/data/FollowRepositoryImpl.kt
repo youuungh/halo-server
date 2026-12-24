@@ -14,7 +14,6 @@ import org.jetbrains.exposed.v1.core.*
 import org.jetbrains.exposed.v1.jdbc.*
 
 class FollowRepositoryImpl : FollowRepository {
-
     /** 팔로우 생성 또는 재활성화 */
     override suspend fun createFollow(followerId: Int, followingId: Int): FollowDao? {
         val existingFollow = FollowDao.find {
@@ -40,28 +39,6 @@ class FollowRepositoryImpl : FollowRepository {
         }
     }
 
-    /** 팔로우 삭제 */
-    override suspend fun deleteFollow(followerId: Int, followingId: Int): Boolean {
-        val follow = FollowDao.find {
-            (FollowTable.followerId eq followerId) and
-                    (FollowTable.followingId eq followingId) and
-                    (FollowTable.isActive eq true)
-        }.firstOrNull() ?: return false
-
-        follow.isActive = false
-        return true
-    }
-
-    /** 탈퇴 정리용 팔로우 양방향 비활성화 */
-    override suspend fun deleteAllInvolvingUser(userId: Int): Int {
-        return FollowTable.update({
-            ((FollowTable.followerId eq userId) or (FollowTable.followingId eq userId)) and
-                    (FollowTable.isActive eq true)
-        }) {
-            it[isActive] = false  // 벨 알림 설정도 함께 무효화
-        }
-    }
-
     /** 팔로우 존재 여부 */
     override suspend fun isFollowing(followerId: Int, followingId: Int): Boolean {
         return !FollowDao.find {
@@ -71,7 +48,7 @@ class FollowRepositoryImpl : FollowRepository {
         }.empty()
     }
 
-    /** 대상 유저별 팔로우 여부 일괄 조회 */
+    /** 대상 사용자별 팔로우 여부 일괄 조회 */
     override suspend fun checkMultipleFollowStatus(
         followerId: Int,
         targetUserIds: Collection<Int>
@@ -87,7 +64,7 @@ class FollowRepositoryImpl : FollowRepository {
         return targetUserIds.associateWith { it in followingSet }
     }
 
-    /** 유저의 팔로워 목록 */
+    /** 사용자의 팔로워 목록 */
     override suspend fun findFollowers(userId: Int, cursor: PageCursor?, limit: Int): List<FollowDao> {
         return FollowDao.find {
             (FollowTable.followingId eq userId) and (FollowTable.isActive eq true) and afterFollow(cursor)
@@ -97,7 +74,7 @@ class FollowRepositoryImpl : FollowRepository {
             .toList()
     }
 
-    /** 유저의 팔로잉 목록 */
+    /** 사용자의 팔로잉 목록 */
     override suspend fun findFollowing(userId: Int, cursor: PageCursor?, limit: Int): List<FollowDao> {
         return FollowDao.find {
             (FollowTable.followerId eq userId) and (FollowTable.isActive eq true) and afterFollow(cursor)
@@ -107,17 +84,14 @@ class FollowRepositoryImpl : FollowRepository {
             .toList()
     }
 
-    private fun afterFollow(cursor: PageCursor?): Op<Boolean> =
-        cursor?.let { afterNewest(FollowTable.createdAt, FollowTable.id, it) } ?: Op.TRUE
-
-    /** 유저가 팔로우하는 followingId 전체 */
+    /** 사용자가 팔로우하는 followingId 전체 */
     override suspend fun findFollowingIds(userId: Int): List<Int> {
         return FollowDao.find {
             (FollowTable.followerId eq userId) and (FollowTable.isActive eq true)
         }.map { it.followingId }
     }
 
-    /** 유저별 followingId 일괄 조회 */
+    /** 사용자별 followingId 일괄 조회 */
     override suspend fun findFollowingIdsByUserIds(userIds: Collection<Int>, limitPerUser: Int): Map<Int, List<Int>> {
         if (userIds.isEmpty()) return emptyMap()
 
@@ -149,7 +123,7 @@ class FollowRepositoryImpl : FollowRepository {
             .where {
                 (FollowTable.followingId eq userId) and
                         (FollowTable.isActive eq true) and
-                        (UserTable.isActive eq true) and  // 비활성 유저 제외
+                        (UserTable.isActive eq true) and  // 비활성 사용자 제외
                         ((UserTable.username ilike searchPattern) or (UserProfileTable.displayName ilike searchPattern)) and
                         afterFollow(cursor)
             }
@@ -174,7 +148,7 @@ class FollowRepositoryImpl : FollowRepository {
             .where {
                 (FollowTable.followerId eq userId) and
                         (FollowTable.isActive eq true) and
-                        (UserTable.isActive eq true) and  // 비활성 유저 제외
+                        (UserTable.isActive eq true) and  // 비활성 사용자 제외
                         ((UserTable.username ilike searchPattern) or (UserProfileTable.displayName ilike searchPattern)) and
                         afterFollow(cursor)
             }
@@ -217,21 +191,21 @@ class FollowRepositoryImpl : FollowRepository {
             .count().toInt()
     }
 
-    /** 유저의 팔로워 수 */
+    /** 사용자의 팔로워 수 */
     override suspend fun countFollowers(userId: Int): Int {
         return FollowDao.find {
             (FollowTable.followingId eq userId) and (FollowTable.isActive eq true)
         }.count().toInt()
     }
 
-    /** 유저의 팔로잉 수 */
+    /** 사용자의 팔로잉 수 */
     override suspend fun countFollowing(userId: Int): Int {
         return FollowDao.find {
             (FollowTable.followerId eq userId) and (FollowTable.isActive eq true)
         }.count().toInt()
     }
 
-    /** 유저별 팔로워 수 일괄 조회 */
+    /** 사용자별 팔로워 수 일괄 조회 */
     override suspend fun countFollowersByUserIds(userIds: Collection<Int>): Map<Int, Int> {
         if (userIds.isEmpty()) return emptyMap()
 
@@ -240,11 +214,11 @@ class FollowRepositoryImpl : FollowRepository {
                 (FollowTable.followingId inList userIds) and
                         (FollowTable.isActive eq true)
             }
-            .groupBy(FollowTable.followingId)  // 0인 유저는 키 없음
+            .groupBy(FollowTable.followingId)  // 0인 사용자는 키 없음
             .associate { it[FollowTable.followingId] to it[FollowTable.followingId.count()].toInt() }
     }
 
-    /** 유저별 팔로잉 수 일괄 조회 */
+    /** 사용자별 팔로잉 수 일괄 조회 */
     override suspend fun countFollowingByUserIds(userIds: Collection<Int>): Map<Int, Int> {
         if (userIds.isEmpty()) return emptyMap()
 
@@ -253,35 +227,8 @@ class FollowRepositoryImpl : FollowRepository {
                 (FollowTable.followerId inList userIds) and
                         (FollowTable.isActive eq true)
             }
-            .groupBy(FollowTable.followerId)  // 0인 유저는 키 없음
+            .groupBy(FollowTable.followerId)  // 0인 사용자는 키 없음
             .associate { it[FollowTable.followerId] to it[FollowTable.followerId.count()].toInt() }
-    }
-
-    /** 새 글 알림 켠 팔로워 id 전체 */
-    override suspend fun findPostNotifyFollowers(creatorId: Int): List<Int> {
-        return FollowDao.find {
-            (FollowTable.followingId eq creatorId) and
-                    (FollowTable.isActive eq true) and
-                    (FollowTable.notifyNewPost eq true)
-        }.map { it.followerId }
-    }
-
-    /** 새 상품 알림 켠 팔로워 id 전체 */
-    override suspend fun findProductNotifyFollowers(creatorId: Int): List<Int> {
-        return FollowDao.find {
-            (FollowTable.followingId eq creatorId) and
-                    (FollowTable.isActive eq true) and
-                    (FollowTable.notifyNewProduct eq true)
-        }.map { it.followerId }
-    }
-
-    /** 팔로우 알림 설정 조회 */
-    override suspend fun findNotifySettings(followerId: Int, followingId: Int): Pair<Boolean, Boolean>? {
-        return FollowDao.find {
-            (FollowTable.followerId eq followerId) and
-                    (FollowTable.followingId eq followingId) and
-                    (FollowTable.isActive eq true)
-        }.firstOrNull()?.let { it.notifyNewPost to it.notifyNewProduct }  // 팔로우 중 아니면 null
     }
 
     /** 팔로우 중인 크리에이터의 팔로우 목록 */
@@ -315,6 +262,45 @@ class FollowRepositoryImpl : FollowRepository {
             .count().toInt()
     }
 
+    /** 팔로우 삭제 */
+    override suspend fun deleteFollow(followerId: Int, followingId: Int): Boolean {
+        val follow = FollowDao.find {
+            (FollowTable.followerId eq followerId) and
+                    (FollowTable.followingId eq followingId) and
+                    (FollowTable.isActive eq true)
+        }.firstOrNull() ?: return false
+
+        follow.isActive = false
+        return true
+    }
+
+    /** 새 글 알림 켠 팔로워 id 전체 */
+    override suspend fun findPostNotifyFollowers(creatorId: Int): List<Int> {
+        return FollowDao.find {
+            (FollowTable.followingId eq creatorId) and
+                    (FollowTable.isActive eq true) and
+                    (FollowTable.notifyNewPost eq true)
+        }.map { it.followerId }
+    }
+
+    /** 새 상품 알림 켠 팔로워 id 전체 */
+    override suspend fun findProductNotifyFollowers(creatorId: Int): List<Int> {
+        return FollowDao.find {
+            (FollowTable.followingId eq creatorId) and
+                    (FollowTable.isActive eq true) and
+                    (FollowTable.notifyNewProduct eq true)
+        }.map { it.followerId }
+    }
+
+    /** 팔로우 알림 설정 조회 */
+    override suspend fun findNotifySettings(followerId: Int, followingId: Int): Pair<Boolean, Boolean>? {
+        return FollowDao.find {
+            (FollowTable.followerId eq followerId) and
+                    (FollowTable.followingId eq followingId) and
+                    (FollowTable.isActive eq true)
+        }.firstOrNull()?.let { it.notifyNewPost to it.notifyNewProduct }  // 팔로우 중 아니면 null
+    }
+
     /** 팔로우 새 글 알림 설정 */
     override suspend fun updateNewPostNotification(
         followerId: Int,
@@ -346,4 +332,17 @@ class FollowRepositoryImpl : FollowRepository {
         follow.notifyNewProduct = enabled
         return true
     }
+
+    /** 탈퇴 정리용 팔로우 양방향 비활성화 */
+    override suspend fun deleteAllInvolvingUser(userId: Int): Int {
+        return FollowTable.update({
+            ((FollowTable.followerId eq userId) or (FollowTable.followingId eq userId)) and
+                    (FollowTable.isActive eq true)
+        }) {
+            it[isActive] = false  // 벨 알림 설정도 함께 무효화
+        }
+    }
+
+    private fun afterFollow(cursor: PageCursor?): Op<Boolean> =
+        cursor?.let { afterNewest(FollowTable.createdAt, FollowTable.id, it) } ?: Op.TRUE
 }

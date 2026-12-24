@@ -35,6 +35,7 @@ class FileUploadService(
     private val imageProcessingService: ImageProcessingService
 ) {
     private val logger = logger()
+
     private val storage = StorageConfig.client.storage
 
     // 외부 이미지 다운로드용
@@ -46,7 +47,7 @@ class FileUploadService(
         }
     }
 
-    // =====  삭제 =====
+    // ===== 삭제 =====
 
     /** 외부 URL·시드 공용 파일을 건너뛰는 삭제 */
     suspend fun deleteByUrl(imageUrl: String): Boolean {
@@ -69,6 +70,16 @@ class FileUploadService(
             .all { it }
     }
 
+    suspend fun deleteFiles(bucket: String, paths: List<String>): Boolean {
+        return paths.isEmpty() || try {
+            storage.from(bucket).delete(paths)
+            true
+        } catch (e: Exception) {
+            logger.warn("파일 일괄 삭제 실패: {} {}건 - {}", bucket, paths.size, e.message)
+            false
+        }
+    }
+
     private fun isSharedSeedFile(url: String): Boolean = url.contains("/0/")  // id=0 폴더는 삭제 대상에서 제외
 
     private suspend fun deleteFile(bucket: String, path: String): Boolean {
@@ -81,17 +92,7 @@ class FileUploadService(
         }
     }
 
-    suspend fun deleteFiles(bucket: String, paths: List<String>): Boolean {
-        return paths.isEmpty() || try {
-            storage.from(bucket).delete(paths)
-            true
-        } catch (e: Exception) {
-            logger.warn("파일 일괄 삭제 실패: {} {}건 - {}", bucket, paths.size, e.message)
-            false
-        }
-    }
-
-    // =====  아바타 =====
+    // ===== 프로필 사진 =====
 
     suspend fun uploadAvatarFromUrl(userId: Int, imageUrl: String): AvatarUploadResult? {
         return try {
@@ -145,7 +146,7 @@ class FileUploadService(
         return AvatarUploadResult(avatarUrl = avatarUrl, avatarThumbUrl = thumbUrl)
     }
 
-    // =====  상품·리뷰 =====
+    // ===== 상품·리뷰 =====
 
     suspend fun uploadProductImage(
         userId: Int,
@@ -161,6 +162,19 @@ class FileUploadService(
         storage.from(StorageConfig.Buckets.PRODUCTS).upload(path, processed)
 
         return StoragePaths.publicUrl(StorageConfig.Buckets.PRODUCTS, path)
+    }
+
+    suspend fun uploadReviewImages(
+        reviewId: Int,
+        files: List<ByteArray>
+    ): List<String> {
+        if (files.size > Constants.Commerce.MAX_REVIEW_IMAGES) {
+            throw InvalidFileException("리뷰 이미지는 최대 ${Constants.Commerce.MAX_REVIEW_IMAGES}개까지 업로드 가능합니다.")
+        }
+
+        return files.map { file ->
+            uploadReviewImage(reviewId, file)
+        }
     }
 
     private suspend fun uploadReviewImage(
@@ -180,20 +194,7 @@ class FileUploadService(
         return StoragePaths.publicUrl(StorageConfig.Buckets.REVIEW_IMAGES, path)
     }
 
-    suspend fun uploadReviewImages(
-        reviewId: Int,
-        files: List<ByteArray>
-    ): List<String> {
-        if (files.size > Constants.Commerce.MAX_REVIEW_IMAGES) {
-            throw InvalidFileException("리뷰 이미지는 최대 ${Constants.Commerce.MAX_REVIEW_IMAGES}개까지 업로드 가능합니다.")
-        }
-
-        return files.map { file ->
-            uploadReviewImage(reviewId, file)
-        }
-    }
-
-    // =====  포스트·댓글 =====
+    // ===== 포스트·댓글 =====
 
     suspend fun uploadPostMedia(
         userId: Int,
@@ -245,7 +246,7 @@ class FileUploadService(
         return StoragePaths.publicUrl(StorageConfig.Buckets.COMMENTS, path)
     }
 
-    // =====  초안 =====
+    // ===== 초안 =====
 
     /** 글·댓글에 붙기 전 초안 미디어 업로드 */
     suspend fun uploadDraftMedia(bucket: String, userId: Int, file: ByteArray, extension: String): String {
@@ -267,7 +268,7 @@ class FileUploadService(
         return StoragePaths.publicUrl(bucket, path)
     }
 
-    // =====  채팅 =====
+    // ===== 채팅 =====
 
     suspend fun uploadChatImage(
         roomId: Int,
@@ -296,7 +297,7 @@ class FileUploadService(
         return url to thumbnailUrl
     }
 
-    // =====  트랜스코딩 교체 =====
+    // ===== 트랜스코딩 교체 =====
 
     suspend fun reuploadToUrl(url: String, bytes: ByteArray): Boolean {
         val (bucket, path) = extractBucketAndPath(url) ?: run {
@@ -312,7 +313,7 @@ class FileUploadService(
         }
     }
 
-    // =====  직접 업로드 =====
+    // ===== 직접 업로드 =====
 
     /** 덮어쓰기 금지 서명 업로드 URL */
     suspend fun createSignedUploadUrl(bucket: String, path: String): String =

@@ -77,56 +77,18 @@ class MessageService(
     ): MessageResponse {
         ChatValidation.validateClientTempId(request.clientTempId)
 
-        // 영상·파일은 직접 업로드한 파일로만
-        val uploadPurpose = when (request.chatMessageType) {
-            ChatMessageType.VIDEO -> UploadPurpose.CHAT_VIDEO
-            ChatMessageType.FILE -> UploadPurpose.CHAT_FILE
-            else -> null
-        }
-        val uploadId = uploadPurpose?.let { purpose ->
-            if (!request.mediaAttachments.isNullOrEmpty()) {
-                throw InvalidInputException(Errors.File.FILE_NOT_OWNED)
-            }
-            if (purpose == UploadPurpose.CHAT_FILE && request.fileName.isNullOrBlank()) {
-                throw InvalidInputException(Errors.File.FILE_NAME_REQUIRED)
-            }
-            request.uploadId ?: throw InvalidInputException(Errors.File.UPLOAD_ID_REQUIRED)
-        }
+        val upload = requireMessageUpload(request)
         // 사진 메시지는 사진 필수
         if (request.chatMessageType == ChatMessageType.IMAGE && request.mediaAttachments.isNullOrEmpty()) {
             throw InvalidInputException(Errors.File.NO_IMAGE_FILES)
         }
         ChatValidation.validateChatMessage(
             request.content,
-            request.mediaAttachments.orEmpty().size + (if (uploadId != null) 1 else 0)
+            request.mediaAttachments.orEmpty().size + (if (upload != null) 1 else 0)
         )
+        requireOwnChatImages(request, roomId, currentUserId)
 
-        // 이 방에 본인이 올린 사진만 첨부 가능
-        val attachedUrls = buildList {
-            addAll(request.mediaAttachments.orEmpty())
-            addAll(request.mediaThumbnails.orEmpty())
-            addAll(listOfNotNull(request.thumbnailUrl))
-        }
-        if (attachedUrls.any { !isOwnChatImage(it, roomId, currentUserId) }) {
-            throw InvalidInputException(Errors.File.FILE_NOT_OWNED)
-        }
-
-        // 재전송은 업로드 확인 생략
-        val verifiedUpload = if (uploadPurpose != null && uploadId != null) {
-            val alreadySent = request.clientTempId?.let { tempId ->
-                query { messageRepository.findByClientTempId(roomId, currentUserId, tempId) }
-            }
-            if (alreadySent == null) mediaUploadService.verify(uploadId, currentUserId, uploadPurpose, roomId) else null
-        } else {
-            null
-        }
-
-        // 영상 위치 정보 제거
-        if (uploadPurpose == UploadPurpose.CHAT_VIDEO && verifiedUpload != null) {
-            runCatching { optimizeUploadedVideo(videoProcessingService, fileUploadService, verifiedUpload) }
-                .onFailure { logger.warn("채팅 영상 정리 실패: {}", it.message) }
-        }
-
+        val verifiedUpload = upload?.let { verifyMessageUpload(it, request.clientTempId, roomId, currentUserId) }
         val messagePreview = createMessagePreview(request.content, request.chatMessageType, request.mediaAttachments)
 
         val (response, receiverId, isResend) = query {
@@ -152,9 +114,9 @@ class MessageService(
             }
 
             // 서버가 확인한 업로드 URL·크기로 저장
-            if (uploadPurpose != null) {
-                val upload = verifiedUpload ?: throw ConflictException(Errors.File.UPLOAD_ALREADY_USED)
-                mediaUploadService.consumeInTransaction(upload.uploadId)
+            if (upload != null) {
+                if (verifiedUpload == null) throw ConflictException(Errors.File.UPLOAD_ALREADY_USED)
+                mediaUploadService.consumeInTransaction(verifiedUpload.uploadId)
             }
 
             val content = request.content?.trim()
@@ -183,35 +145,20 @@ class MessageService(
 
         if (isResend) return response
 
-        // 수신자 관점으로 보정
-        webSocketManager.sendToUser(
-            receiverId,
-            DefaultJson.encodeToString(
-                RealtimeFrame(
-                    RealtimeFrameType.MESSAGE,
-                    response.copy(isFromMe = false, clientTempId = null)
-                )
-            )
-        )
-        // 다른 기기에도 같은 메시지
-        webSocketManager.sendToUserExcept(
-            currentUserId,
-            senderSessionId,
-            DefaultJson.encodeToString(RealtimeFrame(RealtimeFrameType.MESSAGE, response))
-        )
+        deliverMessage(response, receiverId, currentUserId, senderSessionId)
 
         coroutineScope.launch {  // 커밋 후 알림 발송
             try {
                 notificationSender.sendChatMessageNotification(receiverId, currentUserId, roomId, messagePreview)
             } catch (e: Exception) {
-                logger.error("채팅 알림 전송 실패: roomId=$roomId, error=${e.message}", e)
+                logger.error("채팅 알림 전송 실패: roomId={}, error={}", roomId, e.message, e)
             }
         }
 
         return response
     }
 
-    /** 공유 등 다른 경로로 만든 메시지를 그 사용자 관점으로 실시간 연결에 전달 */
+    /** 다른 경로로 만든 메시지를 사용자 관점으로 전달 */
     suspend fun pushToUser(userId: Int, messageIds: List<Int>) {
         if (messageIds.isEmpty() || !webSocketManager.isUserConnected(userId)) return
 
@@ -465,6 +412,79 @@ class MessageService(
 
     // ===== 공통 보조 =====
 
+    /** 영상·파일 메시지의 직접 업로드 정보 */
+    private fun requireMessageUpload(request: SendMessageRequest): MessageUpload? {
+        val purpose = when (request.chatMessageType) {
+            ChatMessageType.VIDEO -> UploadPurpose.CHAT_VIDEO
+            ChatMessageType.FILE -> UploadPurpose.CHAT_FILE
+            else -> return null
+        }
+        if (!request.mediaAttachments.isNullOrEmpty()) {
+            throw InvalidInputException(Errors.File.FILE_NOT_OWNED)
+        }
+        if (purpose == UploadPurpose.CHAT_FILE && request.fileName.isNullOrBlank()) {
+            throw InvalidInputException(Errors.File.FILE_NAME_REQUIRED)
+        }
+        val uploadId = request.uploadId ?: throw InvalidInputException(Errors.File.UPLOAD_ID_REQUIRED)
+        return MessageUpload(purpose, uploadId)
+    }
+
+    /** 이 방에 본인이 올린 사진만 첨부 가능 */
+    private fun requireOwnChatImages(request: SendMessageRequest, roomId: Int, senderId: Int) {
+        val attachedUrls = request.mediaAttachments.orEmpty() +
+                request.mediaThumbnails.orEmpty() +
+                listOfNotNull(request.thumbnailUrl)
+        if (attachedUrls.any { !isOwnChatImage(it, roomId, senderId) }) {
+            throw InvalidInputException(Errors.File.FILE_NOT_OWNED)
+        }
+    }
+
+    /** 업로드 확인, 재전송이면 null */
+    private suspend fun verifyMessageUpload(
+        upload: MessageUpload,
+        clientTempId: String?,
+        roomId: Int,
+        senderId: Int
+    ): MediaUploadService.VerifiedUpload? {
+        val alreadySent = clientTempId?.let { tempId ->
+            query { messageRepository.findByClientTempId(roomId, senderId, tempId) }
+        }
+        if (alreadySent != null) return null
+
+        val verifiedUpload = mediaUploadService.verify(upload.uploadId, senderId, upload.purpose, roomId)
+        // 영상 위치 정보 제거
+        if (upload.purpose == UploadPurpose.CHAT_VIDEO) {
+            runCatching { optimizeUploadedVideo(videoProcessingService, fileUploadService, verifiedUpload) }
+                .onFailure { logger.warn("채팅 영상 정리 실패: {}", it.message) }
+        }
+        return verifiedUpload
+    }
+
+    /** 상대와 내 다른 기기에 실시간 전달 */
+    private suspend fun deliverMessage(
+        response: MessageResponse,
+        receiverId: Int,
+        senderId: Int,
+        senderSessionId: String?
+    ) {
+        // 수신자 관점으로 보정
+        webSocketManager.sendToUser(
+            receiverId,
+            DefaultJson.encodeToString(
+                RealtimeFrame(
+                    RealtimeFrameType.MESSAGE,
+                    response.copy(isFromMe = false, clientTempId = null)
+                )
+            )
+        )
+        // 다른 기기에도 같은 메시지
+        webSocketManager.sendToUserExcept(
+            senderId,
+            senderSessionId,
+            DefaultJson.encodeToString(RealtimeFrame(RealtimeFrameType.MESSAGE, response))
+        )
+    }
+
     /** 보낸 사람이 이 방에 올린 채팅 사진 판정 */
     private fun isOwnChatImage(url: String, roomId: Int, senderId: Int): Boolean {
         val room = "chats/$roomId/"
@@ -549,4 +569,6 @@ class MessageService(
             )
         }
     }
+
+    private data class MessageUpload(val purpose: UploadPurpose, val uploadId: Int)
 }

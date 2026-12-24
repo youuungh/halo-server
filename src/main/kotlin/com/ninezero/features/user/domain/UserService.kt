@@ -10,9 +10,6 @@ import com.ninezero.features.user.presentation.models.response.UserListResponse
 import com.ninezero.features.user.presentation.models.response.UserStatisticsResponse
 import com.ninezero.features.user.presentation.models.response.UsernameAvailabilityResponse
 import com.ninezero.features.user.toUserSummaryResponse
-import kotlinx.datetime.TimeZone
-import kotlinx.datetime.toLocalDateTime
-import kotlin.time.Clock
 import kotlin.time.Duration.Companion.days
 
 class UserService(
@@ -34,7 +31,7 @@ class UserService(
         val keyword = query.trim()
 
         val (userSummaries, totalCount) = query {
-            val blockedUserIds = currentUserId?.let {  // 차단 유저 제외
+            val blockedUserIds = currentUserId?.let {  // 차단 사용자 제외
                 blockedUserRepository.findBlockRelatedUserIds(it)
             } ?: emptySet()
 
@@ -82,9 +79,9 @@ class UserService(
                 role = role,
                 search = keyword
             )
-            // 구독자는 크리에이터·관리자만, 일반 유저는 null
+            // 구독자는 크리에이터·관리자만, 일반 사용자는 null
             val creatorIds = foundUsers
-                .filter { it.user.role == UserRole.CREATOR || it.user.role == UserRole.ADMIN }
+                .filter { it.user.role.isCreatorOrAdmin }
                 .mapTo(mutableSetOf()) { it.user.id.value }
             val subscriberCounts = subscriptionRepository.countCreatorSubscribers(creatorIds)
 
@@ -137,7 +134,7 @@ class UserService(
                 tomorrowStart = tomorrowStart,
                 weekStart = weekStart,
                 monthStart = monthStart,
-                activeSince = (Clock.System.now() - Constants.User.ACTIVE_USER_WINDOW_DAYS.days).toLocalDateTime(TimeZone.UTC)
+                activeSince = utcFromNow(-Constants.User.ACTIVE_USER_WINDOW_DAYS.days)
             )
 
             UserStatisticsResponse(

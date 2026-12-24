@@ -6,20 +6,12 @@ import kotlinx.datetime.LocalDateTime
 
 interface UserCouponRepository {
 
-    // 사용자 쿠폰 발급·수정·삭제
+    // 사용자 쿠폰 발급
     suspend fun create(
         userId: Int,
         couponId: Int,
         expiresAt: LocalDateTime
     ): UserCouponDao
-
-    suspend fun markAsUsed(userCouponId: Int, orderId: Int): Boolean
-    suspend fun incrementUseCount(userCouponId: Int): Boolean
-    suspend fun refund(userCouponId: Int, maxUseCount: Int): Boolean
-    suspend fun expireUserCoupons(now: LocalDateTime): Int
-
-    // 탈퇴 정리
-    suspend fun deleteAllByUser(userId: Int): Int
 
     // 사용자 쿠폰 조회
     suspend fun findByUserIdAndCouponId(userId: Int, couponId: Int): UserCouponDao?
@@ -32,4 +24,13 @@ interface UserCouponRepository {
     suspend fun countByUserId(userId: Int): Long
     suspend fun countAvailableByUserId(userId: Int): Long
     suspend fun countByUserIdAndStatus(userId: Int, status: UserCouponStatus): Long
+
+    // 사용자 쿠폰 수정
+    suspend fun markAsUsed(userCouponId: Int, orderId: Int): Boolean
+    suspend fun incrementUseCount(userCouponId: Int): Boolean
+    suspend fun refund(userCouponId: Int, maxUseCount: Int): Boolean
+    suspend fun expireUserCoupons(now: LocalDateTime): Int
+
+    // 탈퇴 정리
+    suspend fun deleteAllByUser(userId: Int): Int
 }

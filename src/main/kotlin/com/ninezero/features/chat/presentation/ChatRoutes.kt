@@ -174,6 +174,43 @@ fun Route.chatRoutes() {
                 call.respond(HttpStatusCode.OK, ApiResponse.success(message = response))
             }
 
+            put("/{roomId}/mute", {
+                summary = "채팅방 알림 끄기/켜기"
+                tags("Chat")
+                request {
+                    pathParameter<Int>("roomId") {
+                        description = "채팅방 ID"
+                        required = true
+                    }
+                    queryParameter<Boolean>("muted") {
+                        description = "알림 끄기 여부 (true: 끄기, false: 켜기, 기본값: true)"
+                        required = false
+                        example("mute") { value = true }
+                        example("unmute") { value = false }
+                    }
+                }
+                authResponse()
+                response {
+                    code(HttpStatusCode.NotFound) {
+                        description = "채팅방 없음"
+                    }
+                    code(HttpStatusCode.Forbidden) {
+                        description = "채팅방 접근 권한 없음"
+                    }
+                }
+            }) {
+                val userId = call.requireUserId() ?: return@put
+
+                val roomId = call.getRequiredIntParam("roomId", Errors.Chat.INVALID_ROOM_ID)
+                    ?: return@put
+
+                val muted = call.getOptionalBooleanParam("muted") ?: true
+
+                chatService.setMuted(roomId, userId, muted, call.getSessionIdOrNull())
+                val response = if (muted) Messages.Chat.CHAT_MUTED else Messages.Chat.CHAT_UNMUTED
+                call.respond(HttpStatusCode.OK, ApiResponse.success(message = response))
+            }
+
             put("/{roomId}/clear", {
                 summary = "채팅방 삭제"
                 tags("Chat")

@@ -8,7 +8,7 @@ import kotlinx.datetime.LocalDateTime
 
 interface MediaDraftRepository {
 
-    // 초안 생성·삭제
+    // 초안 생성
     suspend fun createDraft(
         userId: Int,
         targetType: MediaDraftTargetType,
@@ -22,7 +22,12 @@ interface MediaDraftRepository {
         status: MediaDraftStatus,
         expiresAt: LocalDateTime
     ): MediaDraftDao
-    suspend fun deleteDrafts(ids: Collection<Int>): Int
+
+    // 초안 조회
+    suspend fun findDraftById(id: Int): MediaDraftDao?
+    suspend fun findDraftsByIdsForUpdate(ids: Collection<Int>): List<MediaDraftDao>
+    suspend fun findDraftsByUser(userId: Int): List<MediaDraftDao>
+    suspend fun findExpiredDrafts(before: LocalDateTime, limit: Int): List<MediaDraftDao>
 
     // 영상 가공 결과
     suspend fun markReady(
@@ -33,11 +38,9 @@ interface MediaDraftRepository {
         thumbnailUrl: String?,
         previewUrl: String?
     ): Boolean
+
     suspend fun markFailed(id: Int)
 
-    // 초안 조회
-    suspend fun findDraftById(id: Int): MediaDraftDao?
-    suspend fun findDraftsByIdsForUpdate(ids: Collection<Int>): List<MediaDraftDao>
-    suspend fun findDraftsByUser(userId: Int): List<MediaDraftDao>
-    suspend fun findExpiredDrafts(before: LocalDateTime, limit: Int): List<MediaDraftDao>
+    // 초안 삭제
+    suspend fun deleteDrafts(ids: Collection<Int>): Int
 }

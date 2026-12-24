@@ -10,6 +10,7 @@ import com.ninezero.core.common.util.CommonValidation
 import com.ninezero.core.common.util.logger
 import com.ninezero.core.common.util.nowUtc
 import com.ninezero.core.common.util.query
+import com.ninezero.core.common.util.utcFromNow
 import com.ninezero.core.database.entities.user.UserProfileDao
 import com.ninezero.core.database.entities.user.UserProfileTable
 import com.ninezero.core.email.EmailService
@@ -32,12 +33,8 @@ import com.ninezero.features.user.presentation.models.response.RegisterResponse
 import com.ninezero.features.user.presentation.models.response.UserResponse
 import com.ninezero.features.user.toUserResponse
 import kotlinx.datetime.LocalDateTime
-import kotlinx.datetime.TimeZone
-import kotlinx.datetime.toLocalDateTime
 import org.jetbrains.exposed.v1.core.eq
-import kotlin.time.Clock
 import kotlin.time.Duration.Companion.days
-import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 
@@ -85,33 +82,22 @@ class AuthService(
             val existing = userRepository.findPendingSignupByEmail(email)
             val lastSentAt = existing?.lastSentAt
 
-            val waitUntil = Clock.System.now()
-                .minus(Constants.User.SIGNUP_CODE_RESEND_WAIT_SECONDS.seconds)
-                .toLocalDateTime(TimeZone.UTC)
-            if (lastSentAt != null && lastSentAt > waitUntil) {
-                throw TooManyRequestsException(Errors.User.SIGNUP_CODE_RESEND_TOO_SOON)
-            }
-
-            // 시간당 전송 상한 확인
-            val windowThreshold = Clock.System.now().minus(1.hours).toLocalDateTime(TimeZone.UTC)
-            val sentCount = if (existing != null && lastSentAt != null && lastSentAt > windowThreshold) {
-                existing.sentCount
-            } else 0
-            if (sentCount >= Constants.User.SIGNUP_CODE_MAX_SENDS_PER_HOUR) {
-                throw TooManyRequestsException(Errors.User.SIGNUP_CODE_SEND_LIMIT_EXCEEDED)
-            }
+            val sentCount = checkCodeSendLimit(
+                sentCount = existing?.sentCount ?: 0,
+                lastSentAt = lastSentAt,
+                resendWait = Constants.User.SIGNUP_CODE_RESEND_WAIT_SECONDS.seconds,
+                maxSendsPerHour = Constants.User.SIGNUP_CODE_MAX_SENDS_PER_HOUR,
+                tooSoonMessage = Errors.User.SIGNUP_CODE_RESEND_TOO_SOON,
+                limitMessage = Errors.User.SIGNUP_CODE_SEND_LIMIT_EXCEEDED
+            )
 
             userRepository.upsertPendingSignup(
                 email = email,
                 username = username,
                 passwordHash = passwordHash,
                 codeHash = TokenHasher.hash(code),
-                codeExpiry = Clock.System.now()
-                    .plus(Constants.User.SIGNUP_CODE_VALIDITY_MINUTES.minutes)
-                    .toLocalDateTime(TimeZone.UTC),
-                expiresAt = Clock.System.now()
-                    .plus(Constants.User.PENDING_SIGNUP_VALIDITY_MINUTES.minutes)
-                    .toLocalDateTime(TimeZone.UTC),
+                codeExpiry = utcFromNow(Constants.User.SIGNUP_CODE_VALIDITY_MINUTES.minutes),
+                expiresAt = utcFromNow(Constants.User.PENDING_SIGNUP_VALIDITY_MINUTES.minutes),
                 sentCount = sentCount + 1,
                 lastSentAt = nowUtc()
             )
@@ -210,20 +196,14 @@ class AuthService(
             }
 
             val lastSentAt = pending.lastSentAt
-            val waitUntil = Clock.System.now()
-                .minus(Constants.User.SIGNUP_CODE_RESEND_WAIT_SECONDS.seconds)
-                .toLocalDateTime(TimeZone.UTC)
-            if (lastSentAt != null && lastSentAt > waitUntil) {
-                throw TooManyRequestsException(Errors.User.SIGNUP_CODE_RESEND_TOO_SOON)
-            }
-
-            val windowThreshold = Clock.System.now().minus(1.hours).toLocalDateTime(TimeZone.UTC)
-            val sentCount = if (lastSentAt != null && lastSentAt > windowThreshold) {
-                pending.sentCount
-            } else 0
-            if (sentCount >= Constants.User.SIGNUP_CODE_MAX_SENDS_PER_HOUR) {
-                throw TooManyRequestsException(Errors.User.SIGNUP_CODE_SEND_LIMIT_EXCEEDED)
-            }
+            val sentCount = checkCodeSendLimit(
+                sentCount = pending.sentCount,
+                lastSentAt = lastSentAt,
+                resendWait = Constants.User.SIGNUP_CODE_RESEND_WAIT_SECONDS.seconds,
+                maxSendsPerHour = Constants.User.SIGNUP_CODE_MAX_SENDS_PER_HOUR,
+                tooSoonMessage = Errors.User.SIGNUP_CODE_RESEND_TOO_SOON,
+                limitMessage = Errors.User.SIGNUP_CODE_SEND_LIMIT_EXCEEDED
+            )
 
             val newCode = generateVerificationCode()
 
@@ -232,9 +212,7 @@ class AuthService(
                 username = pending.username,
                 passwordHash = pending.passwordHash,
                 codeHash = TokenHasher.hash(newCode),
-                codeExpiry = Clock.System.now()
-                    .plus(Constants.User.SIGNUP_CODE_VALIDITY_MINUTES.minutes)
-                    .toLocalDateTime(TimeZone.UTC),
+                codeExpiry = utcFromNow(Constants.User.SIGNUP_CODE_VALIDITY_MINUTES.minutes),
                 expiresAt = pending.expiresAt,  // 재전송으로 대기 시간 연장 없음
                 sentCount = sentCount + 1,
                 lastSentAt = nowUtc()
@@ -258,7 +236,7 @@ class AuthService(
         return Messages.Auth.VERIFICATION_EMAIL_SENT
     }
 
-    // =====  로그인 =====
+    // ===== 로그인 =====
 
     suspend fun login(
         request: LoginRequest,
@@ -291,7 +269,7 @@ class AuthService(
         )
     }
 
-    // =====  토큰 재발급·로그아웃 =====
+    // ===== 토큰 재발급·로그아웃 =====
 
     suspend fun refreshAccessToken(refreshToken: String): RefreshTokenResponse {
         val snapshot = query {  // 실패 경로는 별도 트랜잭션 커밋
@@ -309,15 +287,13 @@ class AuthService(
 
         // 이미 회전된 토큰 처리
         if (snapshot.isRevoked) {
-            val graceThreshold = Clock.System.now()
-                .minus(Constants.User.REFRESH_TOKEN_GRACE_SECONDS.seconds)
-                .toLocalDateTime(TimeZone.UTC)
+            val graceThreshold = utcFromNow(-Constants.User.REFRESH_TOKEN_GRACE_SECONDS.seconds)
             val withinGrace = snapshot.rotatedAt != null && snapshot.rotatedAt > graceThreshold
 
             if (!withinGrace) {
                 // grace 밖 재사용은 세션 전체 무효화
                 if (snapshot.rotatedAt != null) {
-                    logger.warn("Refresh token 재사용 감지 - 세션 무효화: sessionId=${snapshot.sessionId}")
+                    logger.warn("Refresh token 재사용 감지 - 세션 무효화: sessionId={}", snapshot.sessionId)
                     query {
                         refreshTokenRepository.revokeBySession(snapshot.sessionId)
                         // 탈취 의심 시 FCM 토큰도 정리
@@ -367,7 +343,7 @@ class AuthService(
         webSocketManager.disconnectSession(sessionId)
     }
 
-    // =====  내 계정 =====
+    // ===== 내 계정 =====
 
     suspend fun getCurrentUser(userId: Int): UserResponse = query {
         val user = userRepository.findUserById(userId)
@@ -426,7 +402,7 @@ class AuthService(
             user.passwordHash = null
             user.isActive = false
 
-            // 아바타 URL은 수거용 반환
+            // 프로필 사진 URL은 수거용 반환
             val profile = UserProfileDao.find { UserProfileTable.userId eq userId }.firstOrNull()
             val avatarUrls = listOfNotNull(profile?.avatarUrl, profile?.avatarThumbUrl)
             profile?.apply {
@@ -468,19 +444,19 @@ class AuthService(
         return Messages.Auth.ACCOUNT_DELETED
     }
 
-    // =====  만료 데이터 정리 =====
+    // ===== 만료 데이터 정리 =====
 
     suspend fun cleanupExpiredRefreshTokens(): Int = query {
         refreshTokenRepository.deleteExpired(nowUtc())
     }
 
     suspend fun cleanupExpiredPendingSignups(retentionDays: Int): Int {
-        val cutoff = (Clock.System.now() - retentionDays.days).toLocalDateTime(TimeZone.UTC)
+        val cutoff = utcFromNow(-retentionDays.days)
         return query { userRepository.deleteExpiredPendingSignups(cutoff) }
     }
 
     suspend fun cleanupStaleDeviceTokens(staleDays: Int): Int {
-        val cutoff = (Clock.System.now() - staleDays.days).toLocalDateTime(TimeZone.UTC)
+        val cutoff = utcFromNow(-staleDays.days)
         return query { userRepository.deleteStaleDeviceTokens(cutoff) }
     }
 }

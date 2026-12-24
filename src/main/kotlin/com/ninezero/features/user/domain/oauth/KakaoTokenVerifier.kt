@@ -37,11 +37,15 @@ class KakaoTokenVerifier : SocialTokenVerifier {
         }
     }
 
+    companion object {
+        private const val KAKAO_API = "https://kapi.kakao.com"
+    }
+
     override suspend fun verify(token: String): SocialIdentity {
         // 토큰 유효성 + 발급 앱 확인
         val tokenInfo = getOrThrow<KakaoTokenInfo>("$KAKAO_API/v1/user/access_token_info", token)
         if (tokenInfo.appId != appId) {
-            logger.warn("카카오 토큰 발급 앱 불일치: appId=${tokenInfo.appId}")
+            logger.warn("카카오 토큰 발급 앱 불일치: appId={}", tokenInfo.appId)
             throw InvalidCredentialsException(Errors.User.INVALID_SOCIAL_TOKEN)
         }
 
@@ -65,25 +69,21 @@ class KakaoTokenVerifier : SocialTokenVerifier {
                 header(HttpHeaders.Authorization, "Bearer $accessToken")
             }
         } catch (e: Exception) {
-            logger.warn("카카오 API 호출 실패: ${e.message}")
+            logger.warn("카카오 API 호출 실패: {}", e.message)
             throw InvalidCredentialsException(Errors.User.INVALID_SOCIAL_TOKEN)
         }
 
         if (!response.status.isSuccess()) {
-            logger.warn("카카오 API 응답 오류: ${response.status} ($url)")
+            logger.warn("카카오 API 응답 오류: {} ({})", response.status, url)
             throw InvalidCredentialsException(Errors.User.INVALID_SOCIAL_TOKEN)
         }
 
         return try {
             response.body()
         } catch (e: Exception) {
-            logger.warn("카카오 API 응답 해석 실패: ${e.message}")
+            logger.warn("카카오 API 응답 해석 실패: {}", e.message)
             throw InvalidCredentialsException(Errors.User.INVALID_SOCIAL_TOKEN)
         }
-    }
-
-    companion object {
-        private const val KAKAO_API = "https://kapi.kakao.com"
     }
 }
 

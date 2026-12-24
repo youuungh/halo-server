@@ -19,9 +19,6 @@ interface PointHistoryRepository {
         expiresAt: LocalDateTime? = null
     ): PointHistoryDao
 
-    // 탈퇴 정리
-    suspend fun deleteAllByUser(userId: Int): Int
-
     // 포인트 내역 조회
     suspend fun findByUserId(
         userId: Int,
@@ -32,7 +29,7 @@ interface PointHistoryRepository {
         type: PointType? = null
     ): List<PointHistoryDao>
 
-    suspend fun findNextExpiring(userId: Int, now: LocalDateTime): PointHistoryDao?
+    suspend fun findActiveEarns(userId: Int, now: LocalDateTime): List<PointHistoryDao>
     suspend fun findExpiredPoints(now: LocalDateTime, limit: Int): List<PointHistoryDao>
 
     // 카운트
@@ -42,4 +39,7 @@ interface PointHistoryRepository {
         endDate: LocalDateTime? = null,
         type: PointType? = null
     ): Long
+
+    // 탈퇴 정리
+    suspend fun deleteAllByUser(userId: Int): Int
 }

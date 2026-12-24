@@ -5,6 +5,7 @@ import com.ninezero.core.common.config.ShippingStatus
 import com.ninezero.core.common.exception.*
 import com.ninezero.core.common.util.logger
 import com.ninezero.core.common.util.query
+import com.ninezero.core.common.util.utcFromNow
 import com.ninezero.core.database.entities.commerce.OrderDao
 import com.ninezero.core.database.entities.commerce.OrderItemDao
 import com.ninezero.core.database.entities.commerce.OrderShipmentDao
@@ -23,10 +24,7 @@ import com.ninezero.features.notification.domain.NotificationSender
 import com.ninezero.features.point.domain.PointEarnService
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
-import kotlinx.datetime.TimeZone
-import kotlinx.datetime.toLocalDateTime
 import java.math.BigDecimal
-import kotlin.time.Clock
 import kotlin.time.Duration.Companion.days
 
 class OrderShippingService(
@@ -48,7 +46,7 @@ class OrderShippingService(
         val TRACKING_WEBHOOK_EVENTS = setOf("tracking.polled", "tracking.completed")  // polled는 변화 없어도 매시간 옴
     }
 
-    /** 송장 저장 결과 — 첫 등록·수정·같은 값 */
+    /** 운송장 저장 결과, 첫 등록·수정·같은 값 */
     private enum class ShippingInfoChange { REGISTERED, CHANGED, UNCHANGED }
 
     private data class TrackingRetryRef(
@@ -58,7 +56,7 @@ class OrderShippingService(
         val trackingNumber: String
     )
 
-    // =====  배송 정보·상태 =====
+    // ===== 배송 정보·상태 =====
 
     suspend fun updateShippingInfo(
         userId: Int,
@@ -80,7 +78,7 @@ class OrderShippingService(
                 throw ShippingInfoUpdateFailedException(Errors.Commerce.Order.Shipping.SHIPPING_INFO_UPDATE_FAILED)
             }
 
-            // 택배사 기록이 생기기 전(SHIPPED)까지는 송장 수정 허용
+            // 택배사 기록 전인 SHIPPED까지 운송장 수정 허용
             val change = when (shipment.shippingStatus) {
                 ShippingStatus.PREPARING -> ShippingInfoChange.REGISTERED
                 ShippingStatus.SHIPPED ->
@@ -96,7 +94,10 @@ class OrderShippingService(
             if (change == ShippingInfoChange.UNCHANGED) {
                 return@query Triple(
                     orderResponseAssembler.buildOrderResponseInTransaction(
-                        order, orderResponseAssembler.fetchOrderItemsWithProducts(orderId).itemsWithProducts, payment, viewerCreatorId = userId
+                        order,
+                        orderResponseAssembler.fetchOrderItemsWithProducts(orderId).itemsWithProducts,
+                        payment,
+                        viewerCreatorId = userId
                     ),
                     order.userId,
                     change
@@ -150,7 +151,7 @@ class OrderShippingService(
                     )
                 }
             } catch (e: Exception) {
-                logger.error("송장 알림 전송 실패: orderId=$orderId, error=${e.message}", e)
+                logger.error("송장 알림 전송 실패: orderId={}, error={}", orderId, e.message, e)
             }
         }
 
@@ -243,6 +244,71 @@ class OrderShippingService(
         return if (applyTrackingItems(payload.items) > 0) "processed" else "ignored"
     }
 
+    suspend fun updateShippingStatus(
+        userId: Int,
+        orderId: Int,
+        request: UpdateShippingStatusRequest
+    ): OrderResponse {
+        val (response, buyerId, earnAmount) = query {
+            val order = lockOrder(orderId)  // 취소와 직렬화
+
+            val (orderItems, products, itemsWithProducts) = orderResponseAssembler.fetchOrderItemsWithProducts(orderId)
+
+            val shipment = orderRepository.findCreatorShipment(orderId, userId)
+                ?: throw ForbiddenException(Errors.Commerce.Order.Shipping.ONLY_CREATOR_CAN_UPDATE)
+
+            if (shipment.status == OrderStatus.CANCELLED) {
+                throw ShippingStatusUpdateFailedException(Errors.Commerce.Order.Shipping.SHIPPING_STATUS_UPDATE_FAILED)
+            }
+
+            if (shipment.trackingNumber == null) {
+                throw ShippingNotStartedException(Errors.Commerce.Order.Shipping.NOT_SHIPPED_YET)
+            }
+
+            // 역행 차단
+            if (request.status < shipment.shippingStatus) {
+                throw ShippingStatusUpdateFailedException(Errors.Commerce.Order.Shipping.SHIPPING_STATUS_UPDATE_FAILED)
+            }
+
+            orderRepository.updateShippingStatus(
+                orderId = orderId,
+                creatorId = userId,
+                shippingStatus = request.status
+            ) ?: throw ShippingStatusUpdateFailedException(Errors.Commerce.Order.Shipping.SHIPPING_STATUS_UPDATE_FAILED)
+
+            if (request.status == ShippingStatus.DELIVERED) {
+                orderRepository.updateOrderShipmentStatus(orderId, userId, OrderStatus.DELIVERED)
+                    ?: throw ShippingStatusUpdateFailedException(Errors.Commerce.Order.Shipping.SHIPPING_STATUS_UPDATE_FAILED)
+            }
+
+            val shipmentsAfter = orderRepository.findOrderShipments(orderId)
+            mergeOrderState(order, shipmentsAfter)
+
+            val earnedAmount = if (request.status == ShippingStatus.DELIVERED) {
+                earnPointsWhenAllDelivered(order, orderItems, products, shipmentsAfter)
+            } else {
+                BigDecimal.ZERO
+            }
+
+            val payment = paymentRepository.findByOrderId(orderId)
+            Triple(
+                orderResponseAssembler.buildOrderResponseInTransaction(order, itemsWithProducts, payment, viewerCreatorId = userId),
+                order.userId,
+                earnedAmount
+            )
+        }
+
+        notifyShippingStatus(
+            status = request.status,
+            buyerUserId = buyerId,
+            orderId = orderId,
+            creatorId = userId,
+            earnedAmount = earnAmount
+        )
+
+        return response
+    }
+
     private suspend fun applyTrackingItems(items: List<DeliveryTrackingItem>): Int {
         var applied = 0
         for (item in items) {
@@ -272,7 +338,7 @@ class OrderShippingService(
             val order = lockOrder(targetOrderId)  // 취소와 직렬화
             val shipment = orderRepository.findCreatorShipment(targetOrderId, targetCreatorId) ?: return@query
 
-            // 취소로 송장이 지워졌거나 다른 송장으로 바뀐 그룹
+            // 취소로 운송장이 지워졌거나 다른 운송장으로 바뀐 그룹
             if (shipment.trackingNumber != trackingNumber) {
                 logger.warn(
                     "송장번호 불일치로 추적 결과 무시: orderId={}, payloadTracking={}, shipmentTracking={}",
@@ -358,71 +424,6 @@ class OrderShippingService(
         return true
     }
 
-    suspend fun updateShippingStatus(
-        userId: Int,
-        orderId: Int,
-        request: UpdateShippingStatusRequest
-    ): OrderResponse {
-        val (response, buyerId, earnAmount) = query {
-            val order = lockOrder(orderId)  // 취소와 직렬화
-
-            val (orderItems, products, itemsWithProducts) = orderResponseAssembler.fetchOrderItemsWithProducts(orderId)
-
-            val shipment = orderRepository.findCreatorShipment(orderId, userId)
-                ?: throw ForbiddenException(Errors.Commerce.Order.Shipping.ONLY_CREATOR_CAN_UPDATE)
-
-            if (shipment.status == OrderStatus.CANCELLED) {
-                throw ShippingStatusUpdateFailedException(Errors.Commerce.Order.Shipping.SHIPPING_STATUS_UPDATE_FAILED)
-            }
-
-            if (shipment.trackingNumber == null) {
-                throw ShippingNotStartedException(Errors.Commerce.Order.Shipping.NOT_SHIPPED_YET)
-            }
-
-            // 역행 차단
-            if (request.status < shipment.shippingStatus) {
-                throw ShippingStatusUpdateFailedException(Errors.Commerce.Order.Shipping.SHIPPING_STATUS_UPDATE_FAILED)
-            }
-
-            orderRepository.updateShippingStatus(
-                orderId = orderId,
-                creatorId = userId,
-                shippingStatus = request.status
-            ) ?: throw ShippingStatusUpdateFailedException(Errors.Commerce.Order.Shipping.SHIPPING_STATUS_UPDATE_FAILED)
-
-            if (request.status == ShippingStatus.DELIVERED) {
-                orderRepository.updateOrderShipmentStatus(orderId, userId, OrderStatus.DELIVERED)
-                    ?: throw ShippingStatusUpdateFailedException(Errors.Commerce.Order.Shipping.SHIPPING_STATUS_UPDATE_FAILED)
-            }
-
-            val shipmentsAfter = orderRepository.findOrderShipments(orderId)
-            mergeOrderState(order, shipmentsAfter)
-
-            val earnedAmount = if (request.status == ShippingStatus.DELIVERED) {
-                earnPointsWhenAllDelivered(order, orderItems, products, shipmentsAfter)
-            } else {
-                BigDecimal.ZERO
-            }
-
-            val payment = paymentRepository.findByOrderId(orderId)
-            Triple(
-                orderResponseAssembler.buildOrderResponseInTransaction(order, itemsWithProducts, payment, viewerCreatorId = userId),
-                order.userId,
-                earnedAmount
-            )
-        }
-
-        notifyShippingStatus(
-            status = request.status,
-            buyerUserId = buyerId,
-            orderId = orderId,
-            creatorId = userId,
-            earnedAmount = earnAmount
-        )
-
-        return response
-    }
-
     /** 활성 배송그룹이 모두 배송완료면 주문 시점 티어 기준 적립 */
     private fun earnPointsWhenAllDelivered(
         order: OrderDao,
@@ -486,18 +487,18 @@ class OrderShippingService(
                     else -> {}
                 }
             } catch (e: Exception) {
-                logger.error("배송 상태 알림 전송 실패: orderId=$orderId, error=${e.message}", e)
+                logger.error("배송 상태 알림 전송 실패: orderId={}, error={}", orderId, e.message, e)
             }
         }
     }
 
-    // =====  배송 추적 =====
+    // ===== 배송 추적 =====
 
     suspend fun retryMissingTrackingSubscriptions(): Int {
         // 키 없으면 등록 불가라 경고 없이 건너뜀
         if (!deliveryApiClient.isEnabled) return 0
 
-        val since = (Clock.System.now() - TRACKING_WINDOW_DAYS.days).toLocalDateTime(TimeZone.UTC)
+        val since = utcFromNow(-TRACKING_WINDOW_DAYS.days)
         val refs = query {
             orderRepository.findShipmentsMissingTrackingSubscription(since).mapNotNull { shipment ->
                 TrackingRetryRef(
@@ -528,7 +529,7 @@ class OrderShippingService(
     suspend fun reconcileTrackingSubscriptions(): Int {
         if (!deliveryApiClient.isEnabled) return 0
 
-        val since = (Clock.System.now() - TRACKING_WINDOW_DAYS.days).toLocalDateTime(TimeZone.UTC)
+        val since = utcFromNow(-TRACKING_WINDOW_DAYS.days)
         val requestIds = query {
             orderRepository.findShipmentsInTracking(since).mapNotNull { it.deliverySubscriptionId }.distinct()
         }
@@ -563,7 +564,7 @@ class OrderShippingService(
             return false
         }
 
-        // 송장 공유 그룹은 clientId로 구분
+        // 운송장 공유 그룹은 clientId로 구분
         val requestId = deliveryApiClient.subscribeTracking(
             courierCode = courierCode,
             trackingNumber = trackingNumber,

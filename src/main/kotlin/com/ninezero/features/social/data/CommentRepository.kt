@@ -8,7 +8,7 @@ import com.ninezero.core.database.entities.social.CommentDao
 
 interface CommentRepository {
 
-    // 댓글 생성·수정·삭제
+    // 댓글 생성
     suspend fun createComment(
         userId: Int,
         postId: Int,
@@ -17,13 +17,12 @@ interface CommentRepository {
         clientRequestId: String? = null
     ): CommentDao
 
-    suspend fun updateComment(commentId: Int, content: String): CommentDao?
-
     // 댓글 조회
     suspend fun findCommentById(commentId: Int): CommentDao?
     suspend fun findCommentByClientRequestId(userId: Int, clientRequestId: String): CommentDao?
     suspend fun findThreadCommentById(commentId: Int, viewerId: Int?): CommentDao?
     suspend fun hasThreadReplies(commentId: Int): Boolean
+
     suspend fun findCommentsByPostId(
         postId: Int,
         page: Int,
@@ -39,6 +38,7 @@ interface CommentRepository {
         sort: CommentSortType,
         viewerId: Int?
     ): List<CommentDao>
+
     suspend fun findUserComments(
         userId: Int,
         cursor: PageCursor?,
@@ -47,6 +47,7 @@ interface CommentRepository {
         contextType: PostContextType?,
         viewerId: Int?
     ): List<CommentDao>
+
     suspend fun findCommentsByIds(ids: Collection<Int>): List<CommentDao>
     suspend fun findCommentsByIdsWithDeleted(ids: Collection<Int>): List<CommentDao>
     suspend fun findRepliesByParentIds(parentIds: Collection<Int>): List<CommentDao>
@@ -55,10 +56,15 @@ interface CommentRepository {
     suspend fun countCommentsByPostId(postId: Int, viewerId: Int?): Int
     suspend fun countRepliesByCommentId(commentId: Int, viewerId: Int?): Int
 
+    // 댓글 수정
+    suspend fun updateComment(commentId: Int, content: String): CommentDao?
+
     // 좋아요·답글 수 수정
     suspend fun incrementLikeCount(commentId: Int): Boolean
     suspend fun decrementLikeCount(commentId: Int): Boolean
     suspend fun incrementRepliesCount(commentId: Int): Boolean
     suspend fun decrementRepliesCount(commentId: Int): Boolean
+
+    // 빈 삭제 자리 정리
     suspend fun removeEmptyPlaceholders(parentId: Int?)
 }

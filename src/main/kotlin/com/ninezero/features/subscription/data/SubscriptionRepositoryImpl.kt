@@ -22,33 +22,6 @@ import org.jetbrains.exposed.v1.core.greater
 import org.jetbrains.exposed.v1.jdbc.*
 
 class SubscriptionRepositoryImpl : SubscriptionRepository {
-
-    private fun activeCondition(now: LocalDateTime) =
-        (SubscriptionTable.status eq SubscriptionStatus.ACTIVE) and (SubscriptionTable.expiresAt greater now)
-
-    private fun userSubscriptionCondition(
-        userId: Int,
-        status: SubscriptionStatus?,
-        now: LocalDateTime
-    ): Op<Boolean> {
-        val base = SubscriptionTable.userId eq userId
-
-        return when (status) {
-            SubscriptionStatus.ACTIVE -> base and activeCondition(now)  // ACTIVE는 만료 전만
-            null -> base
-            else -> base and (SubscriptionTable.status eq status)
-        }
-    }
-
-    private fun subscriberSearchCondition(
-        creatorId: Int,
-        searchPattern: LikePattern,
-        now: LocalDateTime
-    ): Op<Boolean> =
-        (SubscriptionTable.creatorId eq creatorId) and
-                activeCondition(now) and
-                ((UserTable.username ilike searchPattern) or (UserProfileTable.displayName ilike searchPattern))
-
     /** 구독 생성 */
     override suspend fun createSubscription(
         userId: Int,
@@ -69,34 +42,12 @@ class SubscriptionRepositoryImpl : SubscriptionRepository {
         }
     }
 
-    /** 결제 실패 롤백용 구독 삭제 */
-    override suspend fun deleteSubscription(subscriptionId: Int) {
-        val subscription = SubscriptionDao.findById(subscriptionId) ?: return
-        subscription.delete()
-    }
-
-    /** 구독 자동갱신 설정 */
-    override suspend fun updateAutoRenew(subscriptionId: Int, autoRenew: Boolean): Boolean {
-        return SubscriptionTable.update({ SubscriptionTable.id eq subscriptionId }) {
-            it[SubscriptionTable.autoRenew] = autoRenew
-            it[updatedAt] = nowUtc()
-        } > 0
-    }
-
-    /** 구독의 planId 교체 */
-    override suspend fun updateSubscriptionPlan(subscriptionId: Int, planId: Int): Boolean {
-        return SubscriptionTable.update({ SubscriptionTable.id eq subscriptionId }) {
-            it[SubscriptionTable.planId] = planId
-            it[updatedAt] = nowUtc()
-        } > 0
-    }
-
     /** status 무관 구독 조회 */
     override suspend fun findSubscriptionById(subscriptionId: Int): SubscriptionDao? {
         return SubscriptionDao.findById(subscriptionId)
     }
 
-    /** 유저의 구독 목록 조회 */
+    /** 사용자의 구독 목록 조회 */
     override suspend fun findUserSubscriptions(
         userId: Int,
         status: SubscriptionStatus?,
@@ -112,7 +63,7 @@ class SubscriptionRepositoryImpl : SubscriptionRepository {
             .toList()
     }
 
-    /** 유저의 특정 크리에이터 유효 구독 조회 */
+    /** 사용자의 특정 크리에이터 유효 구독 조회 */
     override suspend fun findActiveSubscription(userId: Int, creatorId: Int): SubscriptionDao? {
         return SubscriptionDao.find {
             (SubscriptionTable.userId eq userId) and
@@ -215,7 +166,7 @@ class SubscriptionRepositoryImpl : SubscriptionRepository {
             .count().toInt()
     }
 
-    /** 유저의 구독 수 */
+    /** 사용자의 구독 수 */
     override suspend fun countUserSubscriptions(
         userId: Int,
         status: SubscriptionStatus?
@@ -263,6 +214,55 @@ class SubscriptionRepositoryImpl : SubscriptionRepository {
             .associate { it[SubscriptionTable.planId] to it[SubscriptionTable.id.count()].toInt() }  // 0건 플랜은 키 없음
     }
 
+    /** 구독 자동갱신 설정 */
+    override suspend fun updateAutoRenew(subscriptionId: Int, autoRenew: Boolean): Boolean {
+        return SubscriptionTable.update({ SubscriptionTable.id eq subscriptionId }) {
+            it[SubscriptionTable.autoRenew] = autoRenew
+            it[updatedAt] = nowUtc()
+        } > 0
+    }
+
+    /** 구독의 planId 교체 */
+    override suspend fun updateSubscriptionPlan(subscriptionId: Int, planId: Int): Boolean {
+        return SubscriptionTable.update({ SubscriptionTable.id eq subscriptionId }) {
+            it[SubscriptionTable.planId] = planId
+            it[updatedAt] = nowUtc()
+        } > 0
+    }
+
+    /** 결제 실패 롤백용 구독 삭제 */
+    override suspend fun deleteSubscription(subscriptionId: Int) {
+        val subscription = SubscriptionDao.findById(subscriptionId) ?: return
+        subscription.delete()
+    }
+
+    /** 갱신 대상 조회 */
+    override suspend fun findSubscriptionsForRenewal(): List<SubscriptionDao> {
+        val now = nowUtc()
+        val tomorrow = now.date.plus(DatePeriod(days = 1))
+            .atTime(now.hour, now.minute, now.second, now.nanosecond)
+
+        return SubscriptionDao.find {
+            (SubscriptionTable.status eq SubscriptionStatus.ACTIVE) and
+                    (SubscriptionTable.autoRenew eq true) and
+                    (SubscriptionTable.expiresAt less tomorrow) and
+                    (SubscriptionTable.expiresAt greaterEq now)  // 지난 구독 제외
+        }.toList()
+    }
+
+    /** 구독 만료일 연장 */
+    override suspend fun extendSubscription(
+        subscriptionId: Int,
+        newExpiresAt: LocalDateTime
+    ): Boolean {
+        val now = nowUtc()
+
+        return SubscriptionTable.update({ SubscriptionTable.id eq subscriptionId }) {
+            it[expiresAt] = newExpiresAt
+            it[updatedAt] = now
+        } > 0
+    }
+
     /** 만료 처리 대상 조회 */
     override suspend fun findExpiredSubscriptions(): List<SubscriptionDao> {
         val now = nowUtc()
@@ -296,30 +296,29 @@ class SubscriptionRepositoryImpl : SubscriptionRepository {
         }
     }
 
-    /** 갱신 대상 조회 */
-    override suspend fun findSubscriptionsForRenewal(): List<SubscriptionDao> {
-        val now = nowUtc()
-        val tomorrow = now.date.plus(DatePeriod(days = 1))
-            .atTime(now.hour, now.minute, now.second, now.nanosecond)
+    private fun activeCondition(now: LocalDateTime) =
+        (SubscriptionTable.status eq SubscriptionStatus.ACTIVE) and (SubscriptionTable.expiresAt greater now)
 
-        return SubscriptionDao.find {
-            (SubscriptionTable.status eq SubscriptionStatus.ACTIVE) and
-                    (SubscriptionTable.autoRenew eq true) and
-                    (SubscriptionTable.expiresAt less tomorrow) and
-                    (SubscriptionTable.expiresAt greaterEq now)  // 지난 구독 제외
-        }.toList()
+    private fun userSubscriptionCondition(
+        userId: Int,
+        status: SubscriptionStatus?,
+        now: LocalDateTime
+    ): Op<Boolean> {
+        val base = SubscriptionTable.userId eq userId
+
+        return when (status) {
+            SubscriptionStatus.ACTIVE -> base and activeCondition(now)  // ACTIVE는 만료 전만
+            null -> base
+            else -> base and (SubscriptionTable.status eq status)
+        }
     }
 
-    /** 구독 만료일 연장 */
-    override suspend fun extendSubscription(
-        subscriptionId: Int,
-        newExpiresAt: LocalDateTime
-    ): Boolean {
-        val now = nowUtc()
-
-        return SubscriptionTable.update({ SubscriptionTable.id eq subscriptionId }) {
-            it[expiresAt] = newExpiresAt
-            it[updatedAt] = now
-        } > 0
-    }
+    private fun subscriberSearchCondition(
+        creatorId: Int,
+        searchPattern: LikePattern,
+        now: LocalDateTime
+    ): Op<Boolean> =
+        (SubscriptionTable.creatorId eq creatorId) and
+                activeCondition(now) and
+                ((UserTable.username ilike searchPattern) or (UserProfileTable.displayName ilike searchPattern))
 }

@@ -26,15 +26,15 @@ interface CreatorApplicationRepository {
         sortOrder: String? = null
     ): List<CreatorApplicationDao>
 
+    // 카운트
+    suspend fun countByStatus(status: CreatorApplicationStatus? = null, search: String? = null): Int
+
     // 신청 승인·거절
     suspend fun approveApplication(applicationId: Int, adminId: Int): Int
     suspend fun rejectApplication(applicationId: Int, adminId: Int, rejectionReason: String): Int
 
     // 신청 삭제
     suspend fun deleteApplication(id: Int): Boolean
-
-    // 카운트
-    suspend fun countByStatus(status: CreatorApplicationStatus? = null, search: String? = null): Int
 
     // 관리자 통계
     suspend fun countAllApplications(): Int

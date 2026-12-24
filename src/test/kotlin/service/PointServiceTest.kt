@@ -509,9 +509,9 @@ class PointServiceTest {
 
     @Test
     @Timeout(value = 15, unit = TimeUnit.SECONDS)
-    fun `만료 처리 - 소진되어 잔액 부족한 적립분도 무한 루프 없이 만료일만 정리`() {
+    fun `만료 처리 - 일부 쓴 적립분은 남은 금액만 차감`() {
         runBlocking {
-            // Given: 1000 적립 후 600 사용 -> 잔액 400 (만료 대상 1000보다 작음 = underwater)
+            // Given: 1000 적립 후 600 사용 -> 잔액 400
             val user = TestFixtures.createTestUser()
             query { pointService.createPointAccountInTransaction(user.id.value) }
             query { pointService.earnPointsInTransaction(user.id.value, BigDecimal("1000"), 1, "적립") }
@@ -525,13 +525,13 @@ class PointServiceTest {
                 }.forEach { it.expiresAt = past }
             }
 
-            // When: 수정 전이라면 여기서 무한 루프 -> @Timeout 실패
+            // When
             val expiredCount = pointService.expirePoints()
 
-            // Then: underwater 적립분은 차감 안 함(잔액 유지), 만료일은 null 정리되어 재조회 불가
-            assertEquals(0, expiredCount)
+            // Then: 남은 400만 차감, 만료일은 null 정리되어 재조회 불가
+            assertEquals(1, expiredCount)
             val balance = pointService.getBalance(user.id.value)
-            assertEquals(0, BigDecimal(balance.balance).compareTo(BigDecimal("400")))
+            assertEquals(0, BigDecimal(balance.balance).compareTo(BigDecimal.ZERO))
             val allCleared = query {
                 PointHistoryDao.find {
                     (PointHistoryTable.userId eq user.id.value) and (PointHistoryTable.type eq PointType.EARN)

@@ -22,7 +22,6 @@ import java.math.BigDecimal
 import java.math.RoundingMode
 
 class OrderRepositoryImpl : OrderRepository {
-
     /** 주문·배송그룹 생성과 재고 차감 */
     override suspend fun createOrder(
         userId: Int,
@@ -92,35 +91,37 @@ class OrderRepositoryImpl : OrderRepository {
         return order
     }
 
-    /** 주문 취소와 재고 복구 */
-    override suspend fun cancelOrder(orderId: Int): OrderDao {
-        val order = OrderDao.findById(orderId)
-            ?: throw OrderNotFoundException(orderId)
-
-        order.status = OrderStatus.CANCELLED
-        OrderShipmentDao.find { OrderShipmentTable.orderId eq orderId }.forEach { shipment ->
-            shipment.status = OrderStatus.CANCELLED
-            shipment.deliverySubscriptionId = null
-        }
-
-        restoreStock(OrderItemDao.find { OrderItemTable.orderId eq orderId }.toList())
-
-        return order
+    /** 주문 조회 */
+    override suspend fun findOrderById(orderId: Int): OrderDao? {
+        return OrderDao.findById(orderId)
     }
 
-    /** 상품 id 순으로 잠그는 재고 복구 */
-    override suspend fun restoreStock(items: List<OrderItemDao>) {
-        items.sortedBy { it.productId }.forEach { item ->
-            val product = ProductDao.find { ProductTable.id eq item.productId }.forUpdate().singleOrNull()
-                ?: throw ProductNotFoundException(item.productId)
-            product.refresh(flush = false)  // 잠금 후 최신 재고 재조회
-
-            product.stock += item.quantity
-            ProductStatusRules.syncByStock(product)  // SOLD_OUT 해제
-        }
+    /** 주문의 아이템 목록 */
+    override suspend fun findOrderItems(orderId: Int): List<OrderItemDao> {
+        return OrderItemDao.find { OrderItemTable.orderId eq orderId }.toList()
     }
 
-    /** 결제 확인 중은 넣고 결제 전 취소는 뺀 유저 주문 목록 */
+    /** 주문의 크리에이터별 배송그룹 목록 */
+    override suspend fun findOrderShipments(orderId: Int): List<OrderShipmentDao> {
+        return OrderShipmentDao.find { OrderShipmentTable.orderId eq orderId }.toList()
+    }
+
+    /** 여러 주문의 배송그룹 일괄 조회 */
+    override suspend fun findOrderShipments(orderIds: Collection<Int>): Map<Int, List<OrderShipmentDao>> {
+        if (orderIds.isEmpty()) return emptyMap()
+        return OrderShipmentDao.find { OrderShipmentTable.orderId inList orderIds }
+            .toList()
+            .groupBy { it.orderId }
+    }
+
+    /** 주문 안의 특정 크리에이터 배송그룹 조회 */
+    override suspend fun findCreatorShipment(orderId: Int, creatorId: Int): OrderShipmentDao? {
+        return OrderShipmentDao.find {
+            (OrderShipmentTable.orderId eq orderId) and (OrderShipmentTable.creatorId eq creatorId)
+        }.singleOrNull()
+    }
+
+    /** 결제 확인 중은 넣고 결제 전 취소는 뺀 사용자 주문 목록 */
     override suspend fun findUserOrdersWithItems(
         userId: Int,
         cursor: PageCursor?,
@@ -160,125 +161,12 @@ class OrderRepositoryImpl : OrderRepository {
         return loadOrdersWithItems(orders)
     }
 
-    private fun creatorFilteredOrderIds(creatorId: Int, statusFilter: CreatorOrderFilter): Set<Int> {
-        val orderIds = (OrderItemTable innerJoin ProductTable)
-            .select(OrderItemTable.orderId)
-            .where { ProductTable.creatorId eq creatorId }
-            .withDistinct()
-            .map { it[OrderItemTable.orderId] }
-            .toSet()
-
-        if (orderIds.isEmpty()) return emptySet()
-        if (statusFilter == CreatorOrderFilter.ALL) return orderIds
-
-        return orderIds intersect creatorShipmentOrderIds(creatorId, statusFilter)
-    }
-
-    private fun creatorShipmentOrderIds(creatorId: Int, statusFilter: CreatorOrderFilter): Set<Int> {
-        return OrderShipmentTable
-            .select(OrderShipmentTable.orderId)
-            .where {
-                val bucket = when (statusFilter) {
-                    CreatorOrderFilter.ALL -> Op.TRUE
-                    CreatorOrderFilter.PENDING -> (OrderShipmentTable.status eq OrderStatus.PENDING) or  // CONFIRMED+PREPARING도 PENDING에 편입
-                            ((OrderShipmentTable.status eq OrderStatus.CONFIRMED) and
-                                    (OrderShipmentTable.shippingStatus eq ShippingStatus.PREPARING))
-
-                    CreatorOrderFilter.SHIPPED -> OrderShipmentTable.shippingStatus inList listOf(
-                        ShippingStatus.SHIPPED,
-                        ShippingStatus.IN_TRANSIT,
-                        ShippingStatus.OUT_FOR_DELIVERY
-                    )
-
-                    CreatorOrderFilter.DELIVERED -> (OrderShipmentTable.shippingStatus eq ShippingStatus.DELIVERED) or
-                            (OrderShipmentTable.status eq OrderStatus.DELIVERED)
-
-                    CreatorOrderFilter.CANCELLED -> OrderShipmentTable.status eq OrderStatus.CANCELLED
-                }
-                (OrderShipmentTable.creatorId eq creatorId) and bucket
-            }
-            .map { it[OrderShipmentTable.orderId] }
-            .toSet()
-    }
-
-    private fun loadOrdersWithItems(orders: List<OrderDao>): List<OrderWithItems> {
-        val allOrderItems = OrderItemDao.find {
-            OrderItemTable.orderId inList orders.map { it.id.value }
-        }.toList()
-
-        // isActive 미필터, 삭제 상품도 주문내역 유지
-        val productIds = allOrderItems.map { it.productId }.distinct()
-        val allProducts = if (productIds.isNotEmpty()) {
-            ProductDao.find {
-                ProductTable.id inList productIds
-            }.associateBy { it.id.value }
-        } else {
-            emptyMap()
-        }
-
-        val itemsByOrderId = allOrderItems.groupBy { it.orderId }
-
-        return orders.map { order ->
-            val items = itemsByOrderId[order.id.value]?.map { item ->
-                OrderItemWithProduct(
-                    orderItem = item,
-                    product = allProducts[item.productId]
-                )
-            }.orEmpty()
-
-            OrderWithItems(order, items)
-        }
-    }
-
-    /** 주문 조회 */
-    override suspend fun findOrderById(orderId: Int): OrderDao? {
-        return OrderDao.findById(orderId)
-    }
-
-    /** 주문의 아이템 목록 */
-    override suspend fun findOrderItems(orderId: Int): List<OrderItemDao> {
-        return OrderItemDao.find { OrderItemTable.orderId eq orderId }.toList()
-    }
-
-    /** 주문의 크리에이터별 배송그룹 목록 */
-    override suspend fun findOrderShipments(orderId: Int): List<OrderShipmentDao> {
-        return OrderShipmentDao.find { OrderShipmentTable.orderId eq orderId }.toList()
-    }
-
-    /** 여러 주문의 배송그룹 일괄 조회 */
-    override suspend fun findOrderShipments(orderIds: Collection<Int>): Map<Int, List<OrderShipmentDao>> {
-        if (orderIds.isEmpty()) return emptyMap()
-        return OrderShipmentDao.find { OrderShipmentTable.orderId inList orderIds }
-            .toList()
-            .groupBy { it.orderId }
-    }
-
-    /** 주문 안의 특정 크리에이터 배송그룹 조회 */
-    override suspend fun findCreatorShipment(orderId: Int, creatorId: Int): OrderShipmentDao? {
-        return OrderShipmentDao.find {
-            (OrderShipmentTable.orderId eq orderId) and (OrderShipmentTable.creatorId eq creatorId)
-        }.singleOrNull()
-    }
-
     /** 크리에이터 주문 수 */
     override suspend fun countCreatorOrders(creatorId: Int, statusFilter: CreatorOrderFilter): Int {
         val orderIds = creatorFilteredOrderIds(creatorId, statusFilter)
         if (orderIds.isEmpty()) return 0
         return OrderDao.find { OrderTable.id inList orderIds }.count().toInt()
     }
-
-    /** 제외 상태 아닌 결제가 있는 주문 id */
-    private fun ordersWithPaymentNotIn(vararg excluded: PaymentStatus): Query =
-        PaymentTable.select(PaymentTable.orderId).where { PaymentTable.status notInList excluded.toList() }
-
-    // 토스 거래를 시작한 결제 대기는 결제 확인 중으로 노출
-    private fun buyerVisibleOrders(): Op<Boolean> =
-        (OrderTable.id inSubQuery ordersWithPaymentNotIn(PaymentStatus.PENDING, PaymentStatus.CANCELLED)) or
-                (OrderTable.id inSubQuery PaymentTable.select(PaymentTable.orderId).where {
-                    (PaymentTable.status eq PaymentStatus.PENDING) and
-                            (PaymentTable.provider inList listOf(PaymentProvider.TOSS_PAYMENTS, PaymentProvider.TOSS_BILLING)) and
-                            PaymentTable.transactionId.isNotNull()
-                })
 
     /** 크리에이터 배송그룹의 status 교체 */
     override suspend fun updateOrderShipmentStatus(
@@ -291,7 +179,35 @@ class OrderRepositoryImpl : OrderRepository {
         return shipment
     }
 
-    /** 배송그룹 송장·택배사 정보 기록 */
+    /** 주문 취소와 재고 복구 */
+    override suspend fun cancelOrder(orderId: Int): OrderDao {
+        val order = OrderDao.findById(orderId)
+            ?: throw OrderNotFoundException(orderId)
+
+        order.status = OrderStatus.CANCELLED
+        OrderShipmentDao.find { OrderShipmentTable.orderId eq orderId }.forEach { shipment ->
+            shipment.status = OrderStatus.CANCELLED
+            shipment.deliverySubscriptionId = null
+        }
+
+        restoreStock(OrderItemDao.find { OrderItemTable.orderId eq orderId }.toList())
+
+        return order
+    }
+
+    /** 상품 id 순으로 잠그는 재고 복구 */
+    override suspend fun restoreStock(items: List<OrderItemDao>) {
+        items.sortedBy { it.productId }.forEach { item ->
+            val product = ProductDao.find { ProductTable.id eq item.productId }.forUpdate().singleOrNull()
+                ?: throw ProductNotFoundException(item.productId)
+            product.refresh(flush = false)  // 잠금 후 최신 재고 재조회
+
+            product.stock += item.quantity
+            ProductStatusRules.syncByStock(product)  // SOLD_OUT 해제
+        }
+    }
+
+    /** 배송그룹 운송장·택배사 정보 기록 */
     override suspend fun updateShippingInfo(
         orderId: Int,
         creatorId: Int,
@@ -328,25 +244,18 @@ class OrderRepositoryImpl : OrderRepository {
         return shipment
     }
 
-    /** 크리에이터 배송그룹에 배송추적 구독 id 기록 */
-    override suspend fun setTrackingSubscriptionId(
+    /** 크리에이터 배송그룹의 실제 배송완료 시각 교체 */
+    override suspend fun updateActualDeliveryDate(
         orderId: Int,
         creatorId: Int,
-        subscriptionId: String
+        actualDeliveryDate: LocalDateTime
     ): OrderShipmentDao? {
         val shipment = findCreatorShipment(orderId, creatorId) ?: return null
-        shipment.deliverySubscriptionId = subscriptionId
+        shipment.actualDeliveryDate = actualDeliveryDate
         return shipment
     }
 
-    /** 크리에이터 배송그룹의 배송추적 구독 id 해제 */
-    override suspend fun clearTrackingSubscriptionId(orderId: Int, creatorId: Int): OrderShipmentDao? {
-        val shipment = findCreatorShipment(orderId, creatorId) ?: return null
-        shipment.deliverySubscriptionId = null
-        return shipment
-    }
-
-    /** 송장이 있고 배송추적 구독이 없는 배송 중 배송그룹 */
+    /** 운송장이 있고 배송추적 구독이 없는 배송 중 배송그룹 */
     override suspend fun findShipmentsMissingTrackingSubscription(since: LocalDateTime): List<OrderShipmentDao> {
         return OrderShipmentDao.find {
             (OrderShipmentTable.trackingNumber.isNotNull()) and
@@ -374,57 +283,22 @@ class OrderRepositoryImpl : OrderRepository {
         }.toList()
     }
 
-    /** 크리에이터 배송그룹의 실제 배송완료 시각 교체 */
-    override suspend fun updateActualDeliveryDate(
+    /** 크리에이터 배송그룹에 배송추적 구독 id 기록 */
+    override suspend fun setTrackingSubscriptionId(
         orderId: Int,
         creatorId: Int,
-        actualDeliveryDate: LocalDateTime
+        subscriptionId: String
     ): OrderShipmentDao? {
         val shipment = findCreatorShipment(orderId, creatorId) ?: return null
-        shipment.actualDeliveryDate = actualDeliveryDate
+        shipment.deliverySubscriptionId = subscriptionId
         return shipment
     }
 
-    private fun creatorPaidOrderIds(
-        creatorId: Int,
-        startDate: LocalDateTime?,
-        endDate: LocalDateTime?
-    ): Set<Int> {
-        val orderIds = (OrderItemTable innerJoin ProductTable innerJoin OrderTable)
-            .select(OrderItemTable.orderId)
-            .where {
-                if (startDate != null && endDate != null) {  // 기간 지정 시만 적용
-                    (ProductTable.creatorId eq creatorId) and
-                            (OrderTable.createdAt greaterEq startDate) and
-                            (OrderTable.createdAt less endDate)  // 끝은 다음 달 시작 미만
-                } else {
-                    ProductTable.creatorId eq creatorId
-                }
-            }
-            .withDistinct()
-            .map { it[OrderItemTable.orderId] }
-            .toSet()
-
-        if (orderIds.isEmpty()) return emptySet()
-
-        return PaymentTable
-            .select(PaymentTable.orderId)
-            .where {
-                (PaymentTable.orderId inList orderIds) and
-                        (PaymentTable.status neq PaymentStatus.PENDING)  // 결제 PENDING 제외
-            }
-            .mapNotNull { it[PaymentTable.orderId] }
-            .toSet()
-    }
-
-    private fun sumCreatorItemRevenue(creatorId: Int, orderIds: Set<Int>): BigDecimal {
-        if (orderIds.isEmpty()) return BigDecimal.ZERO
-        return (OrderItemTable innerJoin ProductTable)
-            .select(OrderItemTable.price, OrderItemTable.quantity)
-            .where {
-                (OrderItemTable.orderId inList orderIds) and (ProductTable.creatorId eq creatorId)
-            }
-            .sumOf { it[OrderItemTable.price].multiply(BigDecimal(it[OrderItemTable.quantity])) }
+    /** 크리에이터 배송그룹의 배송추적 구독 id 해제 */
+    override suspend fun clearTrackingSubscriptionId(orderId: Int, creatorId: Int): OrderShipmentDao? {
+        val shipment = findCreatorShipment(orderId, creatorId) ?: return null
+        shipment.deliverySubscriptionId = null
+        return shipment
     }
 
     /** 크리에이터 매출 요약 */
@@ -634,5 +508,130 @@ class OrderRepositoryImpl : OrderRepository {
         return result?.get(OrderTable.totalPrice.avg())
             ?.setScale(2, RoundingMode.HALF_UP)  // 소수 2자리 HALF_UP
             ?: BigDecimal.ZERO
+    }
+
+    private fun creatorFilteredOrderIds(creatorId: Int, statusFilter: CreatorOrderFilter): Set<Int> {
+        val orderIds = (OrderItemTable innerJoin ProductTable)
+            .select(OrderItemTable.orderId)
+            .where { ProductTable.creatorId eq creatorId }
+            .withDistinct()
+            .map { it[OrderItemTable.orderId] }
+            .toSet()
+
+        if (orderIds.isEmpty()) return emptySet()
+        if (statusFilter == CreatorOrderFilter.ALL) return orderIds
+
+        return orderIds intersect creatorShipmentOrderIds(creatorId, statusFilter)
+    }
+
+    private fun creatorShipmentOrderIds(creatorId: Int, statusFilter: CreatorOrderFilter): Set<Int> {
+        return OrderShipmentTable
+            .select(OrderShipmentTable.orderId)
+            .where {
+                val bucket = when (statusFilter) {
+                    CreatorOrderFilter.ALL -> Op.TRUE
+                    CreatorOrderFilter.PENDING -> (OrderShipmentTable.status eq OrderStatus.PENDING) or  // CONFIRMED+PREPARING도 PENDING에 편입
+                            ((OrderShipmentTable.status eq OrderStatus.CONFIRMED) and
+                                    (OrderShipmentTable.shippingStatus eq ShippingStatus.PREPARING))
+
+                    CreatorOrderFilter.SHIPPED -> OrderShipmentTable.shippingStatus inList listOf(
+                        ShippingStatus.SHIPPED,
+                        ShippingStatus.IN_TRANSIT,
+                        ShippingStatus.OUT_FOR_DELIVERY
+                    )
+
+                    CreatorOrderFilter.DELIVERED -> (OrderShipmentTable.shippingStatus eq ShippingStatus.DELIVERED) or
+                            (OrderShipmentTable.status eq OrderStatus.DELIVERED)
+
+                    CreatorOrderFilter.CANCELLED -> OrderShipmentTable.status eq OrderStatus.CANCELLED
+                }
+                (OrderShipmentTable.creatorId eq creatorId) and bucket
+            }
+            .map { it[OrderShipmentTable.orderId] }
+            .toSet()
+    }
+
+    private fun loadOrdersWithItems(orders: List<OrderDao>): List<OrderWithItems> {
+        val allOrderItems = OrderItemDao.find {
+            OrderItemTable.orderId inList orders.map { it.id.value }
+        }.toList()
+
+        // isActive 미필터, 삭제 상품도 주문내역 유지
+        val productIds = allOrderItems.map { it.productId }.distinct()
+        val allProducts = if (productIds.isNotEmpty()) {
+            ProductDao.find {
+                ProductTable.id inList productIds
+            }.associateBy { it.id.value }
+        } else {
+            emptyMap()
+        }
+
+        val itemsByOrderId = allOrderItems.groupBy { it.orderId }
+
+        return orders.map { order ->
+            val items = itemsByOrderId[order.id.value]?.map { item ->
+                OrderItemWithProduct(
+                    orderItem = item,
+                    product = allProducts[item.productId]
+                )
+            }.orEmpty()
+
+            OrderWithItems(order, items)
+        }
+    }
+
+    /** 제외 상태 아닌 결제가 있는 주문 id */
+    private fun ordersWithPaymentNotIn(vararg excluded: PaymentStatus): Query =
+        PaymentTable.select(PaymentTable.orderId).where { PaymentTable.status notInList excluded.toList() }
+
+    // 토스 거래를 시작한 결제 대기는 결제 확인 중으로 노출
+    private fun buyerVisibleOrders(): Op<Boolean> =
+        (OrderTable.id inSubQuery ordersWithPaymentNotIn(PaymentStatus.PENDING, PaymentStatus.CANCELLED)) or
+                (OrderTable.id inSubQuery PaymentTable.select(PaymentTable.orderId).where {
+                    (PaymentTable.status eq PaymentStatus.PENDING) and
+                            (PaymentTable.provider inList listOf(PaymentProvider.TOSS_PAYMENTS, PaymentProvider.TOSS_BILLING)) and
+                            PaymentTable.transactionId.isNotNull()
+                })
+
+    private fun creatorPaidOrderIds(
+        creatorId: Int,
+        startDate: LocalDateTime?,
+        endDate: LocalDateTime?
+    ): Set<Int> {
+        val orderIds = (OrderItemTable innerJoin ProductTable innerJoin OrderTable)
+            .select(OrderItemTable.orderId)
+            .where {
+                if (startDate != null && endDate != null) {  // 기간 지정 시만 적용
+                    (ProductTable.creatorId eq creatorId) and
+                            (OrderTable.createdAt greaterEq startDate) and
+                            (OrderTable.createdAt less endDate)  // 끝은 다음 달 시작 미만
+                } else {
+                    ProductTable.creatorId eq creatorId
+                }
+            }
+            .withDistinct()
+            .map { it[OrderItemTable.orderId] }
+            .toSet()
+
+        if (orderIds.isEmpty()) return emptySet()
+
+        return PaymentTable
+            .select(PaymentTable.orderId)
+            .where {
+                (PaymentTable.orderId inList orderIds) and
+                        (PaymentTable.status neq PaymentStatus.PENDING)  // 결제 PENDING 제외
+            }
+            .mapNotNull { it[PaymentTable.orderId] }
+            .toSet()
+    }
+
+    private fun sumCreatorItemRevenue(creatorId: Int, orderIds: Set<Int>): BigDecimal {
+        if (orderIds.isEmpty()) return BigDecimal.ZERO
+        return (OrderItemTable innerJoin ProductTable)
+            .select(OrderItemTable.price, OrderItemTable.quantity)
+            .where {
+                (OrderItemTable.orderId inList orderIds) and (ProductTable.creatorId eq creatorId)
+            }
+            .sumOf { it[OrderItemTable.price].multiply(BigDecimal(it[OrderItemTable.quantity])) }
     }
 }

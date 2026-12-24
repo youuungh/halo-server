@@ -1724,7 +1724,7 @@ class OrderServiceTest {
 
             orderService.cancelOrder(order.id.value, user.id.value, "미결제 자동취소")
 
-            coVerify(exactly = 0) { notificationSender.sendOrderCancelledNotification(any(), any(), any(), any()) }
+            coVerify(exactly = 0) { notificationSender.sendOrderCancelledNotification(any(), any(), any(), any(), any()) }
         }
     }
 
@@ -1740,7 +1740,7 @@ class OrderServiceTest {
             orderService.cancelOrder(order.id.value, user.id.value)
 
             coVerify(exactly = 1, timeout = 3000) {
-                notificationSender.sendOrderCancelledNotification(creator.id.value, user.id.value, order.id.value, true)
+                notificationSender.sendOrderCancelledNotification(creator.id.value, user.id.value, order.id.value, order.orderNumber, true)
             }
         }
     }

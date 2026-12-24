@@ -19,6 +19,15 @@ interface TagRepository {
     suspend fun findTagByName(creatorId: Int, name: String, targetType: TagTargetType): TagDao?
     suspend fun findSectionEnabledTags(creatorId: Int, targetType: TagTargetType): List<TagDao>
 
+    // 태그 권한 확인
+    suspend fun areTagsOwnedBy(tagIds: Collection<Int>, creatorId: Int, targetType: TagTargetType): Boolean
+
+    // 카운트
+    suspend fun countPostsByTag(tagId: Int): Int
+    suspend fun countProductsByTag(tagId: Int): Int
+    suspend fun countPostsByTags(tagIds: Collection<Int>): Map<Int, Int>
+    suspend fun countProductsByTags(tagIds: Collection<Int>): Map<Int, Int>
+
     // 태그 수정
     suspend fun updateTag(
         tagId: Int,
@@ -28,15 +37,6 @@ interface TagRepository {
 
     // 태그 삭제
     suspend fun deleteTag(tagId: Int): Boolean
-
-    // 태그 권한 확인
-    suspend fun areTagsOwnedBy(tagIds: Collection<Int>, creatorId: Int, targetType: TagTargetType): Boolean
-
-    // 카운트
-    suspend fun countPostsByTag(tagId: Int): Int
-    suspend fun countProductsByTag(tagId: Int): Int
-    suspend fun countPostsByTags(tagIds: Collection<Int>): Map<Int, Int>
-    suspend fun countProductsByTags(tagIds: Collection<Int>): Map<Int, Int>
 
     // 포스트-태그 연결
     suspend fun attachTagsToPost(

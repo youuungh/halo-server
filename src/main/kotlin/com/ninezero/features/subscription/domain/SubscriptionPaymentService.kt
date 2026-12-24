@@ -8,6 +8,7 @@ import com.ninezero.core.common.exception.*
 import com.ninezero.core.common.util.logger
 import com.ninezero.core.common.util.nowUtc
 import com.ninezero.core.common.util.query
+import com.ninezero.core.common.util.utcFromNow
 import com.ninezero.core.payment.TossConfirmResult
 import com.ninezero.core.payment.TossPaymentClient
 import com.ninezero.core.payment.TossPaymentResponse
@@ -20,7 +21,6 @@ import com.ninezero.features.subscription.presentation.models.response.Subscript
 import com.ninezero.features.subscription.toSubscriptionPaymentResponse
 import kotlinx.datetime.*
 import java.math.BigDecimal
-import kotlin.time.Clock
 import kotlin.time.Duration.Companion.minutes
 
 /** 갱신 청구 결과 */
@@ -142,7 +142,7 @@ class SubscriptionPaymentService(
                 return if (result.isDefinitiveDecline) RenewalResult.DECLINED else RenewalResult.UNKNOWN
             is TossConfirmResult.Success -> result.payment
         }
-        if (confirmed.status != "DONE") return RenewalResult.DECLINED
+        if (!confirmed.isDone) return RenewalResult.DECLINED
 
         return try {
             // 기록과 만료일 연장은 한 트랜잭션
@@ -189,7 +189,7 @@ class SubscriptionPaymentService(
 
     /** 방치된 구독 결제 대기 기록 확정 */
     suspend fun reconcileStalePendingPayments(olderThanMinutes: Long): Int {
-        val before = (Clock.System.now() - olderThanMinutes.minutes).toLocalDateTime(TimeZone.UTC)
+        val before = utcFromNow(-olderThanMinutes.minutes)
 
         val stale = query {
             paymentRepository.findStalePendingSubscriptionPayments(before).mapNotNull { payment ->
@@ -202,7 +202,7 @@ class SubscriptionPaymentService(
         var processed = 0
         for ((paymentId, subscriptionId, orderId) in stale) {
             try {
-                val paidToss = tossPaymentClient.findPaymentByOrderId(orderId)?.takeIf { it.status == "DONE" }
+                val paidToss = tossPaymentClient.findPaymentByOrderId(orderId)?.takeIf { it.isDone }
                 query {
                     val payment = paymentRepository.findById(paymentId) ?: return@query
                     if (payment.status != PaymentStatus.PENDING) return@query  // 멱등 처리
@@ -285,7 +285,7 @@ class SubscriptionPaymentService(
                 // 재시도 이중 청구 방지용 토스 조회
                 val lookup = runCatching { tossPaymentClient.findPaymentByOrderId(orderId) }
                     .onFailure { logger.error("구독 청구 결과 확인 실패: orderId={}, error={}", orderId, it.message) }
-                lookup.getOrNull()?.takeIf { it.status == "DONE" } ?: run {
+                lookup.getOrNull()?.takeIf { it.isDone } ?: run {
                     // 토스 무응답·5xx·조회 실패는 청구 여부 불명
                     if (result.httpStatus == 0 || result.httpStatus >= 500 || lookup.isFailure) return null
                     throw PaymentConfirmFailedException(result.message ?: Errors.Commerce.Payment.TOSS_CONFIRM_FAILED)
@@ -293,7 +293,7 @@ class SubscriptionPaymentService(
             }
             is TossConfirmResult.Success -> result.payment
         }
-        if (confirmed.status != "DONE") {
+        if (!confirmed.isDone) {
             throw PaymentConfirmFailedException(Errors.Commerce.Payment.TOSS_CONFIRM_FAILED)
         }
         return confirmed

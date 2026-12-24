@@ -42,18 +42,16 @@ object UserValidation {
     fun validateBio(bio: String?) {
         if (bio == null) return
 
-        when {
-            bio.length > Constants.User.MAX_BIO_LENGTH ->
-                throw InvalidBioException("소개는 ${Constants.User.MAX_BIO_LENGTH}자를 초과할 수 없습니다.")
+        if (bio.length > Constants.User.MAX_BIO_LENGTH) {
+            throw InvalidBioException("소개는 ${Constants.User.MAX_BIO_LENGTH}자를 초과할 수 없습니다.")
         }
     }
 
     fun validateLocation(location: String?) {
         if (location == null) return
 
-        when {
-            location.length > Constants.User.MAX_LOCATION_LENGTH ->
-                throw InvalidInputException("위치는 ${Constants.User.MAX_LOCATION_LENGTH}자를 초과할 수 없습니다.")
+        if (location.length > Constants.User.MAX_LOCATION_LENGTH) {
+            throw InvalidInputException("위치는 ${Constants.User.MAX_LOCATION_LENGTH}자를 초과할 수 없습니다.")
         }
     }
 
@@ -143,25 +141,22 @@ object UserValidation {
     fun validateAddressDetail(detail: String?) {
         if (detail.isNullOrBlank()) return
 
-        when {
-            detail.length > Constants.Address.MAX_ADDRESS_DETAIL_LENGTH ->
-                throw InvalidInputException("상세 주소는 ${Constants.Address.MAX_ADDRESS_DETAIL_LENGTH}자를 초과할 수 없습니다.")
+        if (detail.length > Constants.Address.MAX_ADDRESS_DETAIL_LENGTH) {
+            throw InvalidInputException("상세 주소는 ${Constants.Address.MAX_ADDRESS_DETAIL_LENGTH}자를 초과할 수 없습니다.")
         }
     }
 
     fun validateAddressMemo(memo: String?) {
         if (memo.isNullOrBlank()) return
 
-        when {
-            memo.length > Constants.Address.MAX_MEMO_LENGTH ->
-                throw InvalidInputException("배송 메모는 ${Constants.Address.MAX_MEMO_LENGTH}자를 초과할 수 없습니다.")
+        if (memo.length > Constants.Address.MAX_MEMO_LENGTH) {
+            throw InvalidInputException("배송 메모는 ${Constants.Address.MAX_MEMO_LENGTH}자를 초과할 수 없습니다.")
         }
     }
 
     fun validateSearchQuery(query: String) {
-        when {
-            query.isBlank() ->
-                throw InvalidSearchQueryException("검색어를 입력해주세요.")
+        if (query.isBlank()) {
+            throw InvalidSearchQueryException("검색어를 입력해주세요.")
         }
     }
 }

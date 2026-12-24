@@ -19,6 +19,7 @@ import com.ninezero.features.social.data.*
 import com.ninezero.features.social.domain.CommentService
 import com.ninezero.features.social.domain.PostService
 import com.ninezero.features.social.domain.ReportService
+import com.ninezero.features.social.presentation.models.response.MentionResponse
 import com.ninezero.features.upload.data.MediaDraftRepositoryImpl
 import com.ninezero.features.upload.data.MediaUploadRepositoryImpl
 import com.ninezero.features.upload.domain.MediaDraftService
@@ -64,10 +65,10 @@ class CommentServiceTest {
             // mock
             notificationSender = mockk(relaxed = true)
             coEvery {
-                notificationSender.sendCommentNotification(any(), any(), any(), any())
+                notificationSender.sendCommentNotification(any(), any(), any(), any(), any())
             } returns null
             coEvery {
-                notificationSender.sendReplyNotification(any(), any(), any(), any(), any())
+                notificationSender.sendReplyNotification(any(), any(), any(), any(), any(), any(), any())
             } returns null
             coEvery {
                 notificationSender.sendMentionNotification(any(), any(), any(), any(), any(), any())
@@ -188,13 +189,15 @@ class CommentServiceTest {
             assertEquals(parentComment.id.value, response.parentCommentId)
 
             // 대댓글 알림 전송 확인
-            coVerify {
+            coVerify(timeout = 2000) {
                 notificationSender.sendReplyNotification(
                     commentOwnerId = user1.id.value,
                     replierId = user2.id.value,
                     postId = post.id.value,
                     commentId = any(),
-                    parentCommentId = parentComment.id.value
+                    parentCommentId = parentComment.id.value,
+                    content = "대댓글입니다",
+                    canViewContent = true
                 )
             }
         }
@@ -444,7 +447,8 @@ class CommentServiceTest {
                     postOwnerId = postOwner.id.value,
                     commenterId = commenter.id.value,
                     postId = post.id.value,
-                    commentId = any()
+                    commentId = any(),
+                    content = "댓글입니다"
                 )
             }
         }
@@ -475,6 +479,37 @@ class CommentServiceTest {
                     commentId = any(),
                     content = any(),
                     canViewContent = true
+                )
+            }
+        }
+    }
+
+    @Test
+    fun `한글이 바로 붙은 멘션도 찾고 이메일 주소와 없는 사용자는 제외`() {
+        runBlocking {
+            val postOwner = TestFixtures.createTestUser(email = "owner@test.com", username = "owner")
+            val commenter = TestFixtures.createTestUser(email = "commenter@test.com", username = "commenter")
+            val minji = TestFixtures.createTestUser(email = "minji@test.com", username = "minji")
+            TestFixtures.createTestUser(email = "naver@test.com", username = "naver")
+            val post = TestFixtures.createTestPost(userId = postOwner.id.value)
+
+            val created = commentService.createComment(
+                userId = commenter.id.value,
+                postId = post.id.value,
+                content = "@minji님 abc@naver.com @nobody 이거 봐"
+            )
+
+            val expected = listOf(MentionResponse(minji.id.value, "minji"))
+            assertEquals(expected, created.mentions)
+            assertEquals(expected, commentService.getPostComments(post.id.value).items.single().mentions)
+            coVerify(timeout = 2000) {
+                notificationSender.sendMentionNotification(
+                    mentionedUserId = minji.id.value,
+                    mentionerId = commenter.id.value,
+                    postId = post.id.value,
+                    commentId = created.id,
+                    content = any(),
+                    canViewContent = any()
                 )
             }
         }

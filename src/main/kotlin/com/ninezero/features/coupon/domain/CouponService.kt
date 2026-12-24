@@ -4,7 +4,6 @@ import com.ninezero.core.common.config.Constants
 import com.ninezero.core.common.config.CouponStatus
 import com.ninezero.core.common.config.CouponType
 import com.ninezero.core.common.config.UserCouponStatus
-import com.ninezero.core.common.config.UserRole
 import com.ninezero.core.common.exception.*
 import com.ninezero.core.common.util.*
 import com.ninezero.features.coupon.data.CouponRepository
@@ -28,7 +27,7 @@ class CouponService(
     private val userRepository: UserRepository
 ) {
 
-    // =====  쿠폰 생성 =====
+    // ===== 쿠폰 생성 =====
 
     suspend fun createCoupon(
         creatorId: Int,
@@ -58,7 +57,7 @@ class CouponService(
         return query {
             // 토큰 대신 DB 역할로 해제 크리에이터 차단
             val creator = userRepository.findUserById(creatorId)
-                ?.takeIf { it.role == UserRole.CREATOR || it.role == UserRole.ADMIN }
+                ?.takeIf { it.role.isCreatorOrAdmin }
                 ?: throw ForbiddenException(Errors.Common.CREATOR_OR_ADMIN_ONLY)
 
             val code = if (request.code != null) {
@@ -98,7 +97,7 @@ class CouponService(
         }
     }
 
-    // =====  쿠폰 조회 =====
+    // ===== 쿠폰 조회 =====
 
     suspend fun getMyCoupons(
         creatorId: Int,
@@ -125,7 +124,7 @@ class CouponService(
         }
     }
 
-    // =====  쿠폰 수정·삭제 =====
+    // ===== 쿠폰 수정·삭제 =====
 
     suspend fun updateCoupon(
         couponId: Int,
@@ -154,7 +153,7 @@ class CouponService(
 
             // 토큰 대신 DB 역할로 해제 크리에이터 차단
             val role = userRepository.findUserById(creatorId)?.role
-            if (role != UserRole.CREATOR && role != UserRole.ADMIN) {
+            if (role?.isCreatorOrAdmin != true) {
                 throw ForbiddenException(Errors.Coupon.COUPON_UPDATE_PERMISSION_DENIED)
             }
 
@@ -162,7 +161,7 @@ class CouponService(
                 throw InvalidInputException(Errors.Coupon.TOTAL_QUANTITY_BELOW_ISSUED)
             }
 
-            // 받은 사람이 있으면 사용 조건 고정, 앱은 전체 값을 보내므로 바뀐 것만 막음
+            // 받은 뒤엔 조건 고정, 전체 값이 와서 바뀐 것만 막음
             val changesTerms = (minOrderAmount != null && !isSameAmount(minOrderAmount, coupon.minOrderAmount)) ||
                     (request.maxDiscountAmount != null && !isSameAmount(maxDiscountAmount, coupon.maxDiscountAmount)) ||
                     (request.maxUseCount != null && request.maxUseCount != coupon.maxUseCount)
@@ -215,7 +214,7 @@ class CouponService(
         }
     }
 
-    // =====  쿠폰 발급·지갑 =====
+    // ===== 쿠폰 발급·지갑 =====
 
     suspend fun claimCoupon(userId: Int, code: String): UserCouponResponse {
         val normalizedCode = code.uppercase().trim()
@@ -271,7 +270,11 @@ class CouponService(
                 else -> userCouponRepository.countByUserIdAndStatus(userId, status)
             }
 
-            val availableCount = if (status == UserCouponStatus.AVAILABLE) totalCount else userCouponRepository.countAvailableByUserId(userId)
+            val availableCount = if (status == UserCouponStatus.AVAILABLE) {
+                totalCount
+            } else {
+                userCouponRepository.countAvailableByUserId(userId)
+            }
 
             val couponIds = userCoupons.map { it.couponId }.distinct()
             val coupons = couponRepository.findByIds(couponIds)
@@ -296,7 +299,7 @@ class CouponService(
         }
     }
 
-    // =====  공통 보조 =====
+    // ===== 공통 보조 =====
 
     private suspend fun getCreatorName(creatorId: Int): String? {
         val creator = userRepository.findUserById(creatorId) ?: return null

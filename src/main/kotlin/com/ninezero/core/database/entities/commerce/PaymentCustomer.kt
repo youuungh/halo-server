@@ -9,7 +9,7 @@ import org.jetbrains.exposed.v1.core.dao.id.EntityID
 /** 토스 customerKey */
 object PaymentCustomerTable : BaseIntIdTable("payment_customers") {
     val userId = integer("user_id").references(UserTable.id).uniqueIndex()
-    val customerKey = varchar("customer_key", 300).uniqueIndex()  // 유저당 1개
+    val customerKey = varchar("customer_key", 300).uniqueIndex()  // 사용자당 1개
 }
 
 class PaymentCustomerDao(id: EntityID<Int>) : BaseIntEntity(id, PaymentCustomerTable) {

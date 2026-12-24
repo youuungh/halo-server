@@ -6,7 +6,9 @@ import kotlinx.serialization.Serializable
 enum class UserRole {
     USER,       // 일반 사용자
     CREATOR,    // 크리에이터
-    ADMIN       // 관리자
+    ADMIN;      // 관리자
+
+    val isCreatorOrAdmin: Boolean get() = this == CREATOR || this == ADMIN
 }
 
 @Serializable
@@ -20,7 +22,7 @@ enum class SocialProvider {
 enum class PostType {
     TEXT,      // 텍스트 포스트
     IMAGE,     // 이미지 포스트
-    VIDEO,     // 비디오 포스트
+    VIDEO,     // 동영상 포스트
     PRODUCT    // 상품 포스트
 }
 
@@ -33,8 +35,8 @@ enum class MediaType {
 @Serializable
 enum class PostContextType {
     GENERAL,            // 일반 포스트
-    CREATOR_FEED,       // Creator 본인 피드
-    COMMUNITY           // Creator 커뮤니티
+    CREATOR_FEED,       // 크리에이터 본인 피드
+    COMMUNITY           // 크리에이터 커뮤니티
 }
 
 @Serializable
@@ -102,6 +104,19 @@ enum class ShippingStatus {
     DELIVERED            // 배송 완료
 }
 
+/** 지원 택배사, displayName은 앱과 주고받는 이름 */
+enum class Carrier(val displayName: String, val courierCode: String, val deliveryDays: Int) {
+    CJ("CJ대한통운", "cj", 2),
+    EPOST("우체국택배", "post", 3),
+    HANJIN("한진택배", "hanjin", 2),
+    LOTTE("롯데택배", "lotte", 2),
+    LOGEN("로젠택배", "logen", 3);
+
+    companion object {
+        fun find(displayName: String): Carrier? = entries.find { it.displayName == displayName }
+    }
+}
+
 @Serializable
 enum class NotificationCategory {
     CREATOR_ACTIVITY,   // 크리에이터 활동
@@ -126,42 +141,45 @@ object NotificationTargetType {
 
 @Serializable
 enum class NotificationType {
-    // Social 알림
+    // 소셜 알림
     FOLLOW,                         // 팔로우
     LIKE_POST,                      // 포스트 좋아요 알림
     LIKE_COMMENT,                   // 댓글 좋아요 알림
     COMMENT,                        // 댓글
     REPLY,                          // 대댓글 작성
-    MENTION,                        // 멘션
+    MENTION,                        // 언급
     NEW_POST,                       // 팔로우한 크리에이터의 새 포스트
 
-    // Commerce 알림 - 주문
+    // 주문 알림
     ORDER_CREATED,                  // 주문 생성
     ORDER_RECEIVED,                 // 새 주문 접수
     ORDER_CONFIRMED,                // 주문 확정
     ORDER_CANCELLED,                // 주문 취소
 
-    // Commerce 알림 - 배송
+    // 배송 알림
     SHIPPING_STARTED,               // 배송 시작
     SHIPPING_IN_TRANSIT,            // 배송중
     SHIPPING_OUT_FOR_DELIVERY,      // 배송 출발
     SHIPPING_DELIVERED,             // 배송 완료
 
-    // Commerce 알림 - 기타
+    // 상품 알림
     PRODUCT_REVIEWED,               // 리뷰 작성
     NEW_PRODUCT,                    // 팔로우한 크리에이터의 새 상품
 
-    // Chat 알림
+    // 채팅 알림
     CHAT_MESSAGE,                   // 새 채팅 메시지
 
-    // Point 알림
+    // 포인트 알림
     POINT_EARNED,                   // 포인트 적립
     POINT_EXPIRED,                  // 포인트 만료
 
-    // Creator 알림
+    // 크리에이터 알림
     CREATOR_APPROVED,               // 크리에이터 승인
     CREATOR_REJECTED,               // 크리에이터 거절
     CREATOR_DEMOTED,                // 크리에이터 강등
+
+    // 구독 알림
+    SUBSCRIPTION_RENEWAL_FAILED,    // 구독 자동 갱신 실패
 
     // 시스템 알림
     SYSTEM_ANNOUNCEMENT             // 시스템 공지사항
@@ -196,6 +214,7 @@ fun NotificationType.getCategory(): NotificationCategory {
         NotificationType.CREATOR_APPROVED,
         NotificationType.CREATOR_REJECTED,
         NotificationType.CREATOR_DEMOTED,
+        NotificationType.SUBSCRIPTION_RENEWAL_FAILED,
         NotificationType.SYSTEM_ANNOUNCEMENT -> NotificationCategory.SYSTEM
     }
 }
@@ -241,7 +260,7 @@ enum class FeedType {
 enum class ChatMessageType {
     TEXT,               // 일반 텍스트 메시지
     IMAGE,              // 이미지 메시지
-    VIDEO,              // 비디오 메시지
+    VIDEO,              // 동영상 메시지
     FILE,               // 파일 메시지
     PRODUCT_LINK,       // 상품 링크 공유
     POST_LINK           // 포스트 링크 공유
@@ -347,9 +366,9 @@ enum class CreatorApplicationStatus {
 
 @Serializable
 enum class BannerType {
-    CREATOR,            // 크리에이터 관련
-    PRODUCT,            // 상품 관련
-    POST,               // 포스트 관련
+    CREATOR,            // 크리에이터
+    PRODUCT,            // 상품
+    POST,               // 포스트
     EVENT,              // 이벤트
     EXTERNAL            // 외부 링크
 }

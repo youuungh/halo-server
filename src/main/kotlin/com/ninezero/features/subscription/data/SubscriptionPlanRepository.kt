@@ -6,7 +6,7 @@ import java.math.BigDecimal
 
 interface SubscriptionPlanRepository {
 
-    // 플랜 생성·수정·삭제
+    // 플랜 생성
     suspend fun createPlan(
         creatorId: Int,
         name: String,
@@ -15,19 +15,6 @@ interface SubscriptionPlanRepository {
         price: BigDecimal,
         benefits: String
     ): SubscriptionPlanDao
-
-    suspend fun updatePlan(
-        planId: Int,
-        name: String?,
-        description: String?,
-        price: BigDecimal?,
-        benefits: String?,
-        isActive: Boolean?
-    ): Boolean
-
-    suspend fun deletePlan(planId: Int): Boolean
-
-    suspend fun deactivatePlansByCreator(creatorId: Int): Int
 
     // 플랜 조회
     suspend fun findPlanById(planId: Int): SubscriptionPlanDao?
@@ -44,4 +31,19 @@ interface SubscriptionPlanRepository {
     // 카운트
     suspend fun countPlansByCreator(creatorId: Int): Int
     suspend fun countActivePlansByCreator(creatorId: Int): Int
+
+    // 플랜 수정
+    suspend fun updatePlan(
+        planId: Int,
+        name: String?,
+        description: String?,
+        price: BigDecimal?,
+        benefits: String?,
+        isActive: Boolean?
+    ): Boolean
+
+    // 플랜 삭제
+    suspend fun deletePlan(planId: Int): Boolean
+
+    suspend fun deactivatePlansByCreator(creatorId: Int): Int
 }

@@ -22,7 +22,6 @@ import org.jetbrains.exposed.v1.jdbc.select
 import org.jetbrains.exposed.v1.dao.with
 
 class ReviewRepositoryImpl : ReviewRepository {
-
     /** 리뷰 생성 */
     override suspend fun createReview(
         userId: Int,
@@ -41,36 +40,6 @@ class ReviewRepositoryImpl : ReviewRepository {
             this.images = images.encodeToJson()
             this.isActive = true
         }
-    }
-
-    /** 리뷰 수정 */
-    override suspend fun updateReview(
-        reviewId: Int,
-        rating: Int?,
-        content: String?,
-        images: List<String>?
-    ): ReviewDao? {
-        val review = ReviewDao.findById(reviewId) ?: return null
-
-        rating?.let { review.rating = it }  // null은 유지
-        content?.let { review.content = it }
-        images?.let { review.images = it.encodeToJson() }
-
-        return review
-    }
-
-    /** 리뷰 삭제 */
-    override suspend fun deleteReview(reviewId: Int): Boolean {
-        val review = ReviewDao.findById(reviewId) ?: return false
-        review.isActive = false
-        return true
-    }
-
-    /** 리뷰 영구 삭제 */
-    override suspend fun hardDeleteReview(reviewId: Int): Boolean {
-        val review = ReviewDao.findById(reviewId) ?: return false
-        review.delete()
-        return true
     }
 
     /** 리뷰 조회 */
@@ -119,10 +88,18 @@ class ReviewRepositoryImpl : ReviewRepository {
                 baseQuery.orderBy(ReviewTable.createdAt to SortOrder.DESC, ReviewTable.id to SortOrder.DESC)
             }
             ReviewSortType.RATING_HIGH -> {
-                baseQuery.orderBy(ReviewTable.rating to SortOrder.DESC, ReviewTable.createdAt to SortOrder.DESC, ReviewTable.id to SortOrder.DESC)
+                baseQuery.orderBy(
+                    ReviewTable.rating to SortOrder.DESC,
+                    ReviewTable.createdAt to SortOrder.DESC,
+                    ReviewTable.id to SortOrder.DESC
+                )
             }
             ReviewSortType.RATING_LOW -> {
-                baseQuery.orderBy(ReviewTable.rating to SortOrder.ASC, ReviewTable.createdAt to SortOrder.DESC, ReviewTable.id to SortOrder.DESC)
+                baseQuery.orderBy(
+                    ReviewTable.rating to SortOrder.ASC,
+                    ReviewTable.createdAt to SortOrder.DESC,
+                    ReviewTable.id to SortOrder.DESC
+                )
             }
         }
             .limit(limit)
@@ -139,21 +116,7 @@ class ReviewRepositoryImpl : ReviewRepository {
         }
     }
 
-    // 별점순 커서는 별점 뒤에 시각·id
-    private fun afterReview(sortBy: ReviewSortType, cursor: PageCursor): Op<Boolean> {
-        if (sortBy == ReviewSortType.RECENT) return afterNewest(ReviewTable.createdAt, ReviewTable.id, cursor)
-        val rating = cursor.int(0)
-        val at = cursor.dateTime(1)
-        val lastId = cursor.int(2)
-        val ratingPassed = if (sortBy == ReviewSortType.RATING_HIGH) ReviewTable.rating less rating else ReviewTable.rating greater rating
-        return afterCursor(
-            ratingPassed to (ReviewTable.rating eq rating),
-            (ReviewTable.createdAt less at) to (ReviewTable.createdAt eq at),
-            (ReviewTable.id less lastId) to (ReviewTable.id eq lastId)
-        )
-    }
-
-    /** 유저의 리뷰 목록 조회 */
+    /** 사용자의 리뷰 목록 조회 */
     override suspend fun findReviewsByUserId(
         userId: Int,
         cursor: PageCursor?,
@@ -199,5 +162,49 @@ class ReviewRepositoryImpl : ReviewRepository {
             }
 
         return distribution
+    }
+
+    /** 리뷰 수정 */
+    override suspend fun updateReview(
+        reviewId: Int,
+        rating: Int?,
+        content: String?,
+        images: List<String>?
+    ): ReviewDao? {
+        val review = ReviewDao.findById(reviewId) ?: return null
+
+        rating?.let { review.rating = it }  // null은 유지
+        content?.let { review.content = it }
+        images?.let { review.images = it.encodeToJson() }
+
+        return review
+    }
+
+    /** 리뷰 삭제 */
+    override suspend fun deleteReview(reviewId: Int): Boolean {
+        val review = ReviewDao.findById(reviewId) ?: return false
+        review.isActive = false
+        return true
+    }
+
+    /** 리뷰 영구 삭제 */
+    override suspend fun hardDeleteReview(reviewId: Int): Boolean {
+        val review = ReviewDao.findById(reviewId) ?: return false
+        review.delete()
+        return true
+    }
+
+    // 별점순 커서는 별점 뒤에 시각·id
+    private fun afterReview(sortBy: ReviewSortType, cursor: PageCursor): Op<Boolean> {
+        if (sortBy == ReviewSortType.RECENT) return afterNewest(ReviewTable.createdAt, ReviewTable.id, cursor)
+        val rating = cursor.int(0)
+        val at = cursor.dateTime(1)
+        val lastId = cursor.int(2)
+        val ratingPassed = if (sortBy == ReviewSortType.RATING_HIGH) ReviewTable.rating less rating else ReviewTable.rating greater rating
+        return afterCursor(
+            ratingPassed to (ReviewTable.rating eq rating),
+            (ReviewTable.createdAt less at) to (ReviewTable.createdAt eq at),
+            (ReviewTable.id less lastId) to (ReviewTable.id eq lastId)
+        )
     }
 }

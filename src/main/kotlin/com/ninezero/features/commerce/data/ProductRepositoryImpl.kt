@@ -24,7 +24,6 @@ import org.jetbrains.exposed.v1.jdbc.*
 import java.math.BigDecimal
 
 class ProductRepositoryImpl : ProductRepository {
-
     /** 상품 생성 */
     override suspend fun createProduct(
         creatorId: Int,
@@ -119,48 +118,6 @@ class ProductRepositoryImpl : ProductRepository {
             .toList()
     }
 
-    private fun searchCondition(
-        query: String?,
-        categoryId: Int?,
-        brandName: String?,
-        minPrice: BigDecimal?,
-        maxPrice: BigDecimal?,
-        tags: List<String>?
-    ): Op<Boolean> {
-        var conditions = ProductTable.isActive eq true
-
-        query?.let {
-            val searchPattern = containsLikePattern(it)
-            conditions = conditions and (
-                    (ProductTable.name ilike searchPattern) or
-                            (ProductTable.description ilike searchPattern)
-                    )
-        }
-
-        categoryId?.let {
-            conditions = conditions and (ProductTable.categoryId eq it)
-        }
-
-        brandName?.let {
-            conditions = conditions and (ProductTable.brandName eq it)
-        }
-
-        minPrice?.let {
-            conditions = conditions and (ProductTable.price greaterEq it)
-        }
-
-        maxPrice?.let {
-            conditions = conditions and (ProductTable.price lessEq it)
-        }
-
-        tags?.forEach { tag ->
-            val tagPattern = containsLikePattern(tag)
-            conditions = conditions and (ProductTable.tags like tagPattern)
-        }
-
-        return conditions
-    }
-
     /** 상품 검색 목록 조회 */
     override suspend fun searchProducts(
         query: String?,
@@ -194,124 +151,6 @@ class ProductRepositoryImpl : ProductRepository {
             .toList()
     }
 
-    /** 상품 부분 수정 */
-    override suspend fun updateProduct(
-        productId: Int,
-        name: String?,
-        description: String?,
-        price: BigDecimal?,
-        originalPrice: BigDecimal?,
-        stock: Int?,
-        categoryId: Int?,
-        brandName: String?,
-        imageUrls: List<String>?,
-        detailContent: String?,
-        tags: List<String>?,
-        status: ProductStatus?,
-        requiredTier: SubscriptionPlanTier?,
-        clearOriginalPrice: Boolean
-    ): ProductDao? {
-        val product = ProductDao.findById(productId) ?: return null
-
-        name?.let { product.name = it }  // null은 유지
-        description?.let { product.description = it }
-        price?.let { product.price = it }
-        if (clearOriginalPrice) product.originalPrice = null else originalPrice?.let { product.originalPrice = it }
-        stock?.let { product.stock = it }
-        categoryId?.let { product.categoryId = it }
-        brandName?.let { product.brandName = it }
-        imageUrls?.let { product.imageUrls = it.encodeToJson() }
-        detailContent?.let { product.detailContent = it }
-        tags?.let { product.tags = it.encodeToJson() }
-        status?.let { product.status = it }
-        requiredTier?.let { product.requiredTier = it }
-
-        if (stock != null) {  // stock 넘긴 경우만 status 동기화
-            ProductStatusRules.syncByStock(product)
-        }
-
-        return product
-    }
-
-    /** 상품 status 교체 */
-    override suspend fun updateProductStatus(productId: Int, status: ProductStatus): ProductDao? {
-        val product = ProductDao.findById(productId) ?: return null
-        product.status = status  // 재고 동기화 없음
-        return product
-    }
-
-    /** 크리에이터 해제용 상품 판매종료 */
-    override suspend fun discontinueProductsByCreator(creatorId: Int): List<Int> {
-        val productIds = ProductTable
-            .select(ProductTable.id)
-            .where { (ProductTable.creatorId eq creatorId) and (ProductTable.isActive eq true) }
-            .map { it[ProductTable.id].value }
-
-        if (productIds.isEmpty()) return emptyList()
-
-        ProductTable.update({ ProductTable.id inList productIds }) {
-            it[status] = ProductStatus.DISCONTINUED  // isActive는 그대로
-            it[dealPrice] = null
-            it[dealStartAt] = null
-            it[dealEndAt] = null
-            it[updatedAt] = nowUtc()
-        }
-
-        return productIds  // 캐시 무효화용
-    }
-
-    /** 탈퇴 정리용 상품 삭제 */
-    override suspend fun softDeleteProductsByCreator(creatorId: Int): List<SoftDeletedProduct> {
-        val products = ProductDao.find {
-            (ProductTable.creatorId eq creatorId) and (ProductTable.isActive eq true)
-        }.map { SoftDeletedProduct(productId = it.id.value, detailContent = it.detailContent) }  // imageUrls는 주문 화면이 사용, 제외
-
-        if (products.isEmpty()) return emptyList()
-
-        ProductTable.update({ ProductTable.id inList products.map { it.productId } }) {
-            it[isActive] = false
-            it[updatedAt] = nowUtc()
-        }
-
-        return products
-    }
-
-    /** 타임딜 설정/해제 */
-    override suspend fun setProductDeal(
-        productId: Int,
-        dealPrice: BigDecimal?,
-        startAt: LocalDateTime?,
-        endAt: LocalDateTime?
-    ): ProductDao? {
-        val product = ProductDao.findById(productId) ?: return null  // null이면 해제, sync 무관
-        product.dealPrice = dealPrice
-        product.dealStartAt = startAt
-        product.dealEndAt = endAt
-        return product
-    }
-
-    /** 상품 삭제 */
-    override suspend fun deleteProduct(productId: Int): Boolean {
-        val product = ProductDao.findById(productId) ?: return false
-        product.isActive = false
-        return true
-    }
-
-    /** 상품 조회수 +1 */
-    override suspend fun incrementViewCount(productId: Int) {
-        ProductTable.update({ ProductTable.id eq productId }) {
-            it[viewCount] = viewCount.plus(1)
-        }
-    }
-
-    /** 리뷰 통계 갱신 */
-    override suspend fun updateReviewStats(productId: Int, reviewCount: Int, rating: BigDecimal) {
-        ProductTable.update({ ProductTable.id eq productId }) {
-            it[ProductTable.reviewCount] = reviewCount  // ReviewService가 재계산한 값
-            it[ProductTable.rating] = rating
-        }
-    }
-
     /** 태그 기반 연관 상품 조회 */
     override suspend fun findRelatedProductsByTags(
         tagIds: Collection<Int>,
@@ -333,7 +172,11 @@ class ProductRepositoryImpl : ProductRepository {
                         (ProductTable.isActive eq true)
             }
             .groupBy(ProductTable.id)
-            .orderBy(tagMatchCount to SortOrder.DESC, ProductTable.salesCount to SortOrder.DESC, ProductTable.id to SortOrder.DESC)  // 매칭 수 많은순→판매량순
+            .orderBy(
+                tagMatchCount to SortOrder.DESC,
+                ProductTable.salesCount to SortOrder.DESC,
+                ProductTable.id to SortOrder.DESC
+            )  // 매칭 수 많은순→판매량순
             .limit(limit)
             .map { it[ProductTable.id].value }
 
@@ -402,4 +245,164 @@ class ProductRepositoryImpl : ProductRepository {
         maxPrice: BigDecimal?,
         tags: List<String>?
     ): Int = ProductDao.find { searchCondition(query, categoryId, brandName, minPrice, maxPrice, tags) }.count().toInt()
+
+    /** 상품 부분 수정 */
+    override suspend fun updateProduct(
+        productId: Int,
+        name: String?,
+        description: String?,
+        price: BigDecimal?,
+        originalPrice: BigDecimal?,
+        stock: Int?,
+        categoryId: Int?,
+        brandName: String?,
+        imageUrls: List<String>?,
+        detailContent: String?,
+        tags: List<String>?,
+        status: ProductStatus?,
+        requiredTier: SubscriptionPlanTier?,
+        clearOriginalPrice: Boolean
+    ): ProductDao? {
+        val product = ProductDao.findById(productId) ?: return null
+
+        name?.let { product.name = it }  // null은 유지
+        description?.let { product.description = it }
+        price?.let { product.price = it }
+        if (clearOriginalPrice) product.originalPrice = null else originalPrice?.let { product.originalPrice = it }
+        stock?.let { product.stock = it }
+        categoryId?.let { product.categoryId = it }
+        brandName?.let { product.brandName = it }
+        imageUrls?.let { product.imageUrls = it.encodeToJson() }
+        detailContent?.let { product.detailContent = it }
+        tags?.let { product.tags = it.encodeToJson() }
+        status?.let { product.status = it }
+        requiredTier?.let { product.requiredTier = it }
+
+        if (stock != null) {  // stock 넘긴 경우만 status 동기화
+            ProductStatusRules.syncByStock(product)
+        }
+
+        return product
+    }
+
+    /** 상품 status 교체 */
+    override suspend fun updateProductStatus(productId: Int, status: ProductStatus): ProductDao? {
+        val product = ProductDao.findById(productId) ?: return null
+        product.status = status  // 재고 동기화 없음
+        return product
+    }
+
+    /** 타임딜 설정/해제 */
+    override suspend fun setProductDeal(
+        productId: Int,
+        dealPrice: BigDecimal?,
+        startAt: LocalDateTime?,
+        endAt: LocalDateTime?
+    ): ProductDao? {
+        val product = ProductDao.findById(productId) ?: return null  // null이면 해제, sync 무관
+        product.dealPrice = dealPrice
+        product.dealStartAt = startAt
+        product.dealEndAt = endAt
+        return product
+    }
+
+    /** 상품 조회수 +1 */
+    override suspend fun incrementViewCount(productId: Int) {
+        ProductTable.update({ ProductTable.id eq productId }) {
+            it[viewCount] = viewCount.plus(1)
+        }
+    }
+
+    /** 리뷰 통계 갱신 */
+    override suspend fun updateReviewStats(productId: Int, reviewCount: Int, rating: BigDecimal) {
+        ProductTable.update({ ProductTable.id eq productId }) {
+            it[ProductTable.reviewCount] = reviewCount  // ReviewService가 재계산한 값
+            it[ProductTable.rating] = rating
+        }
+    }
+
+    /** 상품 삭제 */
+    override suspend fun deleteProduct(productId: Int): Boolean {
+        val product = ProductDao.findById(productId) ?: return false
+        product.isActive = false
+        return true
+    }
+
+    /** 크리에이터 해제용 상품 판매종료 */
+    override suspend fun discontinueProductsByCreator(creatorId: Int): List<Int> {
+        val productIds = ProductTable
+            .select(ProductTable.id)
+            .where { (ProductTable.creatorId eq creatorId) and (ProductTable.isActive eq true) }
+            .map { it[ProductTable.id].value }
+
+        if (productIds.isEmpty()) return emptyList()
+
+        ProductTable.update({ ProductTable.id inList productIds }) {
+            it[status] = ProductStatus.DISCONTINUED  // isActive는 그대로
+            it[dealPrice] = null
+            it[dealStartAt] = null
+            it[dealEndAt] = null
+            it[updatedAt] = nowUtc()
+        }
+
+        return productIds  // 캐시 무효화용
+    }
+
+    /** 탈퇴 정리용 상품 삭제 */
+    override suspend fun softDeleteProductsByCreator(creatorId: Int): List<SoftDeletedProduct> {
+        val products = ProductDao.find {
+            (ProductTable.creatorId eq creatorId) and (ProductTable.isActive eq true)
+        }.map { SoftDeletedProduct(productId = it.id.value, detailContent = it.detailContent) }  // imageUrls는 주문 화면이 사용, 제외
+
+        if (products.isEmpty()) return emptyList()
+
+        ProductTable.update({ ProductTable.id inList products.map { it.productId } }) {
+            it[isActive] = false
+            it[updatedAt] = nowUtc()
+        }
+
+        return products
+    }
+
+    private fun searchCondition(
+        query: String?,
+        categoryId: Int?,
+        brandName: String?,
+        minPrice: BigDecimal?,
+        maxPrice: BigDecimal?,
+        tags: List<String>?
+    ): Op<Boolean> {
+        var conditions = ProductTable.isActive eq true
+
+        query?.let {
+            val searchPattern = containsLikePattern(it)
+            conditions = conditions and (
+                    (ProductTable.name ilike searchPattern) or
+                            (ProductTable.description ilike searchPattern)
+                    )
+        }
+
+        categoryId?.let {
+            conditions = conditions and (ProductTable.categoryId eq it)
+        }
+
+        brandName?.let {
+            conditions = conditions and (ProductTable.brandName eq it)
+        }
+
+        minPrice?.let {
+            conditions = conditions and (ProductTable.price greaterEq it)
+        }
+
+        maxPrice?.let {
+            conditions = conditions and (ProductTable.price lessEq it)
+        }
+
+        tags?.forEach { tag ->
+            val tagPattern = containsLikePattern(tag)
+            conditions = conditions and (ProductTable.tags like tagPattern)
+        }
+
+        return conditions
+    }
 }

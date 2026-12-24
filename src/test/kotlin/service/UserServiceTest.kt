@@ -74,6 +74,21 @@ class UserServiceTest {
         }
     }
 
+    @Test
+    fun `사용자 검색 - 같은 아이디, 앞글자가 같은 아이디, 나머지 순서`() {
+        runBlocking {
+            TestFixtures.createTestUser(email = "user1@example.com", username = "noeul")
+            TestFixtures.createTestUser(email = "user2@example.com", username = "Noeul_2")
+            TestFixtures.createTestUser(email = "user3@example.com", username = "my_noeul")
+            TestFixtures.createTestUser(email = "user4@example.com", username = "noeul_3")
+
+            val first = userService.searchUsers("NOEUL", page = 1, limit = 2)
+            val second = userService.searchUsers("NOEUL", page = 2, limit = 2)
+
+            assertEquals(listOf("noeul", "noeul_3", "Noeul_2", "my_noeul"), (first.items + second.items).map { it.username })
+        }
+    }
+
     // ===== 사용자명 중복 확인 테스트 =====
 
     @Test

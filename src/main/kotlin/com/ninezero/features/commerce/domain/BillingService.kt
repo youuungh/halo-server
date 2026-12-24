@@ -38,7 +38,7 @@ class BillingService(
             is TossBillingIssueResult.Success -> result.data
         }
         return query {
-            // 유저당 활성 1개
+            // 사용자당 활성 1개
             lockUser(userId)
             billingKeyRepository.deactivateAll(userId)
             val dao = billingKeyRepository.create(

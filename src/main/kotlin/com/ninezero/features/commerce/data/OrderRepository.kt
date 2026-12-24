@@ -62,7 +62,7 @@ data class CreatorProductSales(
 
 interface OrderRepository {
 
-    // 주문 생성·취소
+    // 주문 생성
     suspend fun createOrder(
         userId: Int,
         orderNumber: String,
@@ -80,24 +80,22 @@ interface OrderRepository {
         source: OrderSource = OrderSource.CART
     ): OrderDao
 
-    suspend fun cancelOrder(orderId: Int): OrderDao
-    suspend fun restoreStock(items: List<OrderItemDao>)
-
-    // 아이템 포함 주문 목록 조회
-    suspend fun findUserOrdersWithItems(userId: Int, cursor: PageCursor?, limit: Int): List<OrderWithItems>
-    suspend fun findCreatorOrdersWithItems(
-        creatorId: Int,
-        cursor: PageCursor?,
-        limit: Int,
-        statusFilter: CreatorOrderFilter = CreatorOrderFilter.ALL
-    ): List<OrderWithItems>
-
     // 주문 조회
     suspend fun findOrderById(orderId: Int): OrderDao?
     suspend fun findOrderItems(orderId: Int): List<OrderItemDao>
     suspend fun findOrderShipments(orderId: Int): List<OrderShipmentDao>
     suspend fun findOrderShipments(orderIds: Collection<Int>): Map<Int, List<OrderShipmentDao>>
     suspend fun findCreatorShipment(orderId: Int, creatorId: Int): OrderShipmentDao?
+
+    // 아이템 포함 주문 목록 조회
+    suspend fun findUserOrdersWithItems(userId: Int, cursor: PageCursor?, limit: Int): List<OrderWithItems>
+
+    suspend fun findCreatorOrdersWithItems(
+        creatorId: Int,
+        cursor: PageCursor?,
+        limit: Int,
+        statusFilter: CreatorOrderFilter = CreatorOrderFilter.ALL
+    ): List<OrderWithItems>
 
     // 카운트
     suspend fun countCreatorOrders(
@@ -107,6 +105,10 @@ interface OrderRepository {
 
     // 주문 상태 수정
     suspend fun updateOrderShipmentStatus(orderId: Int, creatorId: Int, status: OrderStatus): OrderShipmentDao?
+
+    // 주문 취소
+    suspend fun cancelOrder(orderId: Int): OrderDao
+    suspend fun restoreStock(items: List<OrderItemDao>)
 
     // 배송 정보 수정
     suspend fun updateShippingInfo(
@@ -123,19 +125,18 @@ interface OrderRepository {
         creatorId: Int,
         shippingStatus: ShippingStatus
     ): OrderShipmentDao?
-    suspend fun setTrackingSubscriptionId(orderId: Int, creatorId: Int, subscriptionId: String): OrderShipmentDao?
-    suspend fun clearTrackingSubscriptionId(orderId: Int, creatorId: Int): OrderShipmentDao?
 
-    // 배송 추적 조회
-    suspend fun findShipmentsMissingTrackingSubscription(since: LocalDateTime): List<OrderShipmentDao>
-    suspend fun findShipmentsInTracking(since: LocalDateTime): List<OrderShipmentDao>
-
-    // 배송완료 시각 수정
     suspend fun updateActualDeliveryDate(
         orderId: Int,
         creatorId: Int,
         actualDeliveryDate: LocalDateTime
     ): OrderShipmentDao?
+
+    // 배송 추적
+    suspend fun findShipmentsMissingTrackingSubscription(since: LocalDateTime): List<OrderShipmentDao>
+    suspend fun findShipmentsInTracking(since: LocalDateTime): List<OrderShipmentDao>
+    suspend fun setTrackingSubscriptionId(orderId: Int, creatorId: Int, subscriptionId: String): OrderShipmentDao?
+    suspend fun clearTrackingSubscriptionId(orderId: Int, creatorId: Int): OrderShipmentDao?
 
     // 크리에이터 매출 통계
     suspend fun aggregateCreatorSales(

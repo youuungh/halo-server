@@ -14,7 +14,6 @@ import com.ninezero.features.commerce.data.OrderItemData
 import com.ninezero.features.commerce.data.OrderRepository
 import com.ninezero.features.commerce.data.OrderShipmentData
 import com.ninezero.features.commerce.data.PaymentRepository
-import com.ninezero.features.commerce.dealPricingAt
 import com.ninezero.features.commerce.presentation.models.request.DirectOrderRequest
 import com.ninezero.features.commerce.presentation.models.request.OrderCheckoutFields
 import com.ninezero.features.commerce.presentation.models.request.OrderRequest
@@ -31,11 +30,8 @@ import com.ninezero.features.subscription.data.SubscriptionRepository
 import com.ninezero.features.user.data.UserRepository
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
-import kotlinx.datetime.TimeZone
-import kotlinx.datetime.toLocalDateTime
 import kotlinx.serialization.json.Json
 import java.math.BigDecimal
-import kotlin.time.Clock
 import kotlin.time.Duration.Companion.minutes
 
 class OrderService(
@@ -81,7 +77,7 @@ class OrderService(
 
     /** 미결제 주문 정리 */
     suspend fun reconcileStalePendingOrders(olderThanMinutes: Long = 30): Int {
-        val before = (Clock.System.now() - olderThanMinutes.minutes).toLocalDateTime(TimeZone.UTC)
+        val before = utcFromNow(-olderThanMinutes.minutes)
 
         val refs = query {
             paymentRepository.findStalePendingPaymentOrderIds(before).mapNotNull { orderId ->
@@ -103,7 +99,7 @@ class OrderService(
             try {
                 // 토스 결제건은 실제 결제 여부 조회
                 val paidToss = tossLookupId(ref)?.let { lookupId ->
-                    tossPaymentClient.findPaymentByOrderId(lookupId)?.takeIf { it.status == "DONE" }
+                    tossPaymentClient.findPaymentByOrderId(lookupId)?.takeIf { it.isDone }
                 }
 
                 if (paidToss != null) {
@@ -115,7 +111,7 @@ class OrderService(
                 }
                 processed++
             } catch (e: Exception) {
-                logger.error("[정리] PENDING 주문 보정 실패: orderId=${ref.orderId}, error=${e.message}", e)
+                logger.error("[정리] PENDING 주문 보정 실패: orderId={}, error={}", ref.orderId, e.message, e)
             }
         }
         return processed
@@ -165,7 +161,7 @@ class OrderService(
         true
     }
 
-    // =====  환불 =====
+    // ===== 환불 =====
 
     private suspend fun executeTossRefundOrThrow(refundContext: CancelRefundContext): Boolean {
         if (!refundContext.wasPaid || refundContext.refundAmount <= BigDecimal.ZERO) return false
@@ -326,7 +322,7 @@ class OrderService(
         }
     }
 
-    // =====  주문 생성 =====
+    // ===== 주문 생성 =====
 
     /** 장바구니로 주문 생성 */
     suspend fun createOrderFromCart(userId: Int, request: OrderRequest): OrderResponse {
@@ -390,6 +386,26 @@ class OrderService(
         return buildCreatedOrderResponse(created.orderId)
     }
 
+    private data class OrderLine(val productId: Int, val quantity: Int)
+
+    private data class CreatedOrder(val orderId: Int, val isPaid: Boolean)
+
+    private data class OrderAmounts(
+        val items: List<OrderItemData>,
+        val totalPrice: BigDecimal,
+        val creatorByProduct: Map<Int, Int>,
+        val priceByCreator: Map<Int, BigDecimal>
+    )
+
+    private data class AppliedCoupons(
+        val usedCodes: List<String>,
+        val discount: BigDecimal,
+        val discountByCreator: Map<Int, BigDecimal>,
+        val codeByCreator: Map<Int, String>,
+        val shippingFeeByCreator: Map<Int, BigDecimal>,
+        val totalShippingFee: BigDecimal
+    )
+
     /** 사용 포인트를 돌려주는 배송 정보 검증 */
     private fun validateCheckoutFields(fields: OrderCheckoutFields): BigDecimal {
         CommerceValidation.validateShippingAddress(fields.shippingAddress)
@@ -403,10 +419,6 @@ class OrderService(
         return pointsUsed
     }
 
-    private data class OrderLine(val productId: Int, val quantity: Int)
-
-    private data class CreatedOrder(val orderId: Int, val isPaid: Boolean)
-
     /** 0원이면 바로 완료하는 주문·결제 생성 */
     private suspend fun createOrderInTransaction(
         userId: Int,
@@ -416,59 +428,11 @@ class OrderService(
         orderNumber: String,
         pointsUsed: BigDecimal
     ): CreatedOrder {
-        val creatorIdSet = mutableSetOf<Int>()
-        val orderItems = mutableListOf<OrderItemData>()
-        var totalPrice = BigDecimal.ZERO
+        val amounts = calcOrderAmounts(userId, lines)
+        val totalPrice = amounts.totalPrice
 
-        val productCreatorMap = mutableMapOf<Int, Int>()
-        val creatorAmountMap = mutableMapOf<Int, BigDecimal>()
-
-        for ((productId, quantity) in lines) {
-            val product = cartService.validatePurchasable(
-                userId = userId,
-                productId = productId,
-                requestedQuantity = quantity
-            )
-
-            creatorIdSet.add(product.creatorId)
-            productCreatorMap[product.id.value] = product.creatorId
-
-            // 타임딜 딜가 청구
-            val pricing = product.dealPricingAt()
-            val actualPrice = pricing.price
-            val actualOriginal = pricing.originalPrice
-
-            val itemTotal = actualPrice.multiply(BigDecimal(quantity))
-            creatorAmountMap[product.creatorId] = (creatorAmountMap[product.creatorId] ?: BigDecimal.ZERO).add(itemTotal)
-
-            val originalPrice = actualOriginal?.takeIf { it != actualPrice }
-
-            orderItems.add(
-                OrderItemData(
-                    productId = product.id.value,
-                    quantity = quantity,
-                    price = actualPrice,
-                    originalPrice = originalPrice
-                )
-            )
-
-            totalPrice = totalPrice.add(itemTotal)
-        }
-
-        val creatorIds = creatorIdSet.toList()
-        val creatorTierMap = subscriptionRepository.findActiveTiersByCreators(userId, creatorIds)
-
-        // 크리에이터별 배송비, 구독 티어는 무료
-        val shippingFeeByCreator = mutableMapOf<Int, BigDecimal>()
-        for ((creatorId, amount) in creatorAmountMap) {
-            val tier = creatorTierMap[creatorId]
-            shippingFeeByCreator[creatorId] = when {
-                tier == SubscriptionPlanTier.TIER1 || tier == SubscriptionPlanTier.TIER2 -> BigDecimal.ZERO
-                amount >= Constants.Commerce.FREE_SHIPPING_THRESHOLD -> BigDecimal.ZERO
-                else -> Constants.Commerce.DEFAULT_SHIPPING_FEE
-            }
-        }
-        var totalShippingFee = shippingFeeByCreator.values.sumOf { it }
+        val creatorTierMap = subscriptionRepository.findActiveTiersByCreators(userId, amounts.priceByCreator.keys.toList())
+        val shippingFeeByCreator = calcShippingFees(amounts.priceByCreator, creatorTierMap)
 
         if (pointsUsed > BigDecimal.ZERO) {
             val point = pointRepository.findByUserId(userId)
@@ -477,60 +441,8 @@ class OrderService(
             pointAmountError(pointsUsed, point.balance, totalPrice)?.let { throw InvalidPointException(it) }
         }
 
-        var couponDiscount = BigDecimal.ZERO
-        val couponDiscountByCreator = mutableMapOf<Int, BigDecimal>()
-        val couponCodeByCreator = mutableMapOf<Int, String>()
-        val appliedCouponCodes = mutableListOf<String>()
-        val freeShippingCouponCodes = mutableListOf<String>()
-        val couponCodes = fields.couponCodes
-        if (!couponCodes.isNullOrEmpty()) {
-            val productIdList = orderItems.map { it.productId }
-
-            // 중복 코드 제거
-            for (code in couponCodes.distinct()) {
-                if (code.isBlank()) continue
-
-                val validationResult = couponRedemptionService.calcDiscountInTransaction(
-                    userId = userId,
-                    couponCode = code,
-                    orderAmount = totalPrice,
-                    productIds = productIdList,
-                    shippingFeeByCreator = shippingFeeByCreator,
-                    productCreatorMap = productCreatorMap,
-                    creatorAmountMap = creatorAmountMap
-                )
-
-                val coupon = when (validationResult) {
-                    is CouponValidationResult.Invalid ->
-                        throw CouponValidationException(validationResult.errorMessage)
-                    is CouponValidationResult.Valid -> validationResult
-                }
-                var discount = coupon.discount
-                appliedCouponCodes.add(code)
-
-                // 쿠폰은 크리에이터당 하나만
-                if (couponCodeByCreator.containsKey(coupon.creatorId)) {
-                    throw CouponValidationException(Errors.Coupon.COUPON_DUPLICATE_CREATOR)
-                }
-                couponCodeByCreator[coupon.creatorId] = code
-
-                // FREE_SHIPPING 쿠폰인 경우 배송비 차감
-                if (coupon.type == CouponType.FREE_SHIPPING && discount > BigDecimal.ZERO && discount <= totalShippingFee) {
-                    freeShippingCouponCodes.add(code)
-                    shippingFeeByCreator[coupon.creatorId] = BigDecimal.ZERO
-                    totalShippingFee = totalShippingFee.subtract(discount)
-                    discount = BigDecimal.ZERO
-                }
-
-                couponDiscount = couponDiscount.add(discount)
-                // 크리에이터 그룹에 할인 귀속
-                if (discount > BigDecimal.ZERO) {
-                    couponDiscountByCreator[coupon.creatorId] =
-                        (couponDiscountByCreator[coupon.creatorId] ?: BigDecimal.ZERO).add(discount)
-                }
-            }
-        }
-        val finalAmount = totalPrice.subtract(pointsUsed).subtract(couponDiscount).add(totalShippingFee)
+        val coupons = applyCoupons(userId, fields.couponCodes.orEmpty(), amounts, shippingFeeByCreator)
+        val finalAmount = totalPrice.subtract(pointsUsed).subtract(coupons.discount).add(coupons.totalShippingFee)
         if (finalAmount < BigDecimal.ZERO) {
             throw InvalidOrderAmountException(Errors.Commerce.Order.INVALID_FINAL_AMOUNT)
         }
@@ -547,17 +459,17 @@ class OrderService(
             shippingPhone = fields.shippingPhone,
             shippingName = fields.shippingName,
             memo = fields.memo,
-            items = orderItems,
+            items = amounts.items,
             pointsUsed = pointsUsed,
-            couponDiscount = couponDiscount,
-            shippingFee = totalShippingFee,
+            couponDiscount = coupons.discount,
+            shippingFee = coupons.totalShippingFee,
             subscriptionTiers = subscriptionTiersJson,
-            shipments = shippingFeeByCreator.map { (creatorId, fee) ->
+            shipments = coupons.shippingFeeByCreator.map { (creatorId, fee) ->
                 OrderShipmentData(
                     creatorId = creatorId,
                     shippingFee = fee,
-                    couponDiscount = couponDiscountByCreator[creatorId] ?: BigDecimal.ZERO,
-                    couponCode = couponCodeByCreator[creatorId]
+                    couponDiscount = coupons.discountByCreator[creatorId] ?: BigDecimal.ZERO,
+                    couponCode = coupons.codeByCreator[creatorId]
                 )
             },
             source = source
@@ -578,15 +490,12 @@ class OrderService(
             )
         }
 
-        for (code in appliedCouponCodes) {
-            val isFreeShipping = code in freeShippingCouponCodes
-            if (couponDiscount > BigDecimal.ZERO || isFreeShipping) {
-                couponRedemptionService.useCouponInTransaction(
-                    userId = userId,
-                    couponCode = code,
-                    orderId = createdOrder.id.value
-                )
-            }
+        for (code in coupons.usedCodes) {
+            couponRedemptionService.useCouponInTransaction(
+                userId = userId,
+                couponCode = code,
+                orderId = createdOrder.id.value
+            )
         }
 
         // 토스 0원 불가라 PG 없이 바로 완료
@@ -599,6 +508,111 @@ class OrderService(
         return CreatedOrder(createdOrder.id.value, isPaid)
     }
 
+    /** 살 수 있는 상품인지 확인한 주문 상품과 금액 */
+    private suspend fun calcOrderAmounts(userId: Int, lines: List<OrderLine>): OrderAmounts {
+        val items = mutableListOf<OrderItemData>()
+        val creatorByProduct = mutableMapOf<Int, Int>()
+        val priceByCreator = mutableMapOf<Int, BigDecimal>()
+
+        for ((productId, quantity) in lines) {
+            val product = cartService.validatePurchasable(
+                userId = userId,
+                productId = productId,
+                requestedQuantity = quantity
+            )
+
+            // 타임딜 딜가 청구
+            val pricing = product.dealPricingAt()
+            val itemTotal = pricing.price.multiply(BigDecimal(quantity))
+
+            creatorByProduct[product.id.value] = product.creatorId
+            priceByCreator[product.creatorId] = (priceByCreator[product.creatorId] ?: BigDecimal.ZERO).add(itemTotal)
+            items.add(
+                OrderItemData(
+                    productId = product.id.value,
+                    quantity = quantity,
+                    price = pricing.price,
+                    originalPrice = pricing.originalPrice?.takeIf { it != pricing.price }
+                )
+            )
+        }
+
+        return OrderAmounts(items, priceByCreator.values.sumOf { it }, creatorByProduct, priceByCreator)
+    }
+
+    /** 크리에이터별 배송비, 구독 티어는 무료 */
+    private fun calcShippingFees(
+        priceByCreator: Map<Int, BigDecimal>,
+        creatorTierMap: Map<Int, SubscriptionPlanTier>
+    ): Map<Int, BigDecimal> = priceByCreator.mapValues { (creatorId, price) ->
+        val tier = creatorTierMap[creatorId]
+        when {
+            tier == SubscriptionPlanTier.TIER1 || tier == SubscriptionPlanTier.TIER2 -> BigDecimal.ZERO
+            price >= Constants.Commerce.FREE_SHIPPING_THRESHOLD -> BigDecimal.ZERO
+            else -> Constants.Commerce.DEFAULT_SHIPPING_FEE
+        }
+    }
+
+    /** 쿠폰을 하나씩 적용한 할인과 남은 배송비 */
+    private suspend fun applyCoupons(
+        userId: Int,
+        couponCodes: List<String>,
+        amounts: OrderAmounts,
+        shippingFees: Map<Int, BigDecimal>
+    ): AppliedCoupons {
+        val shippingFeeByCreator = shippingFees.toMutableMap()
+        var totalShippingFee = shippingFees.values.sumOf { it }
+        var totalDiscount = BigDecimal.ZERO
+        val discountByCreator = mutableMapOf<Int, BigDecimal>()
+        val codeByCreator = mutableMapOf<Int, String>()
+        val freeShippingCodes = mutableSetOf<String>()
+
+        for (code in couponCodes.distinct().filter { it.isNotBlank() }) {
+            val validationResult = couponRedemptionService.calcDiscountInTransaction(
+                userId = userId,
+                couponCode = code,
+                orderAmount = amounts.totalPrice,
+                productIds = amounts.items.map { it.productId },
+                shippingFeeByCreator = shippingFeeByCreator,
+                productCreatorMap = amounts.creatorByProduct,
+                creatorAmountMap = amounts.priceByCreator
+            )
+            val coupon = when (validationResult) {
+                is CouponValidationResult.Invalid ->
+                    throw CouponValidationException(validationResult.errorMessage)
+                is CouponValidationResult.Valid -> validationResult
+            }
+
+            // 쿠폰은 크리에이터당 하나만
+            if (codeByCreator.containsKey(coupon.creatorId)) {
+                throw CouponValidationException(Errors.Coupon.COUPON_DUPLICATE_CREATOR)
+            }
+            codeByCreator[coupon.creatorId] = code
+
+            val discount = coupon.discount
+            if (discount <= BigDecimal.ZERO) continue
+
+            // 무료 배송 쿠폰은 할인 대신 배송비 차감
+            if (coupon.type == CouponType.FREE_SHIPPING && discount <= totalShippingFee) {
+                freeShippingCodes.add(code)
+                shippingFeeByCreator[coupon.creatorId] = BigDecimal.ZERO
+                totalShippingFee = totalShippingFee.subtract(discount)
+            } else {
+                totalDiscount = totalDiscount.add(discount)
+                discountByCreator[coupon.creatorId] = discount
+            }
+        }
+
+        return AppliedCoupons(
+            usedCodes = codeByCreator.values.filter { totalDiscount > BigDecimal.ZERO || it in freeShippingCodes },
+            discount = totalDiscount,
+            discountByCreator = discountByCreator,
+            codeByCreator = codeByCreator,
+            shippingFeeByCreator = shippingFeeByCreator,
+            totalShippingFee = totalShippingFee
+        )
+    }
+
     private suspend fun buildCreatedOrderResponse(orderId: Int): OrderResponse {
         return query {
             val order = orderRepository.findOrderById(orderId)
@@ -608,7 +622,7 @@ class OrderService(
         }
     }
 
-    // =====  결제 완료 후 처리 =====
+    // ===== 결제 완료 후 처리 =====
 
     /** 결제 확정된 장바구니 주문의 상품 비우기 */
     suspend fun clearOrderedCartItemsInTransaction(orderId: Int, userId: Int) {
@@ -647,12 +661,12 @@ class OrderService(
                     )
                 }
             } catch (e: Exception) {
-                logger.error("주문 결제 알림 전송 실패: orderId=$orderId, error=${e.message}", e)
+                logger.error("주문 결제 알림 전송 실패: orderId={}, error={}", orderId, e.message, e)
             }
         }
     }
 
-    // =====  주문 조회 =====
+    // ===== 주문 조회 =====
 
     suspend fun getOrderById(orderId: Int, userId: Int): OrderResponse {
         return query {
@@ -681,7 +695,7 @@ class OrderService(
         }
     }
 
-    // =====  주문 취소 =====
+    // ===== 주문 취소 =====
 
     /** 결제된 주문은 전액 환불 뒤 확정하는 전체 취소 */
     suspend fun cancelOrder(orderId: Int, userId: Int, cancelReason: String = "구매자 요청"): OrderResponse {
@@ -716,7 +730,7 @@ class OrderService(
 
             val lockedShipments = orderRepository.findOrderShipments(orderId)
             if (tossRefunded) {
-                // 환불은 되돌릴 수 없어 송장이 있어도 취소 확정
+                // 환불은 되돌릴 수 없어 운송장이 있어도 취소 확정
                 if (lockedOrder.status == OrderStatus.CANCELLED) {
                     throw OrderCancelNotAllowedException(Errors.Commerce.Order.ORDER_CANCEL_NOT_ALLOWED)
                 }
@@ -768,11 +782,12 @@ class OrderService(
                             recipientId = creatorId,
                             cancelledById = userId,
                             orderId = orderId,
+                            orderNumber = response.orderNumber,
                             recipientIsSeller = true
                         )
                     }
                 } catch (e: Exception) {
-                    logger.error("주문 취소 알림 전송 실패: orderId=$orderId, error=${e.message}", e)
+                    logger.error("주문 취소 알림 전송 실패: orderId={}, error={}", orderId, e.message, e)
                 }
             }
         }
@@ -787,8 +802,8 @@ class OrderService(
         creatorId: Int,
         cancelReason: String = "구매자 요청"
     ): OrderResponse {
-        query {
-            requireOwnedOrder(orderRepository, orderId, userId, Errors.Commerce.Order.ORDER_CANCEL_PERMISSION_DENIED)
+        val orderNumber = query {
+            requireOwnedOrder(orderRepository, orderId, userId, Errors.Commerce.Order.ORDER_CANCEL_PERMISSION_DENIED).orderNumber
         }
 
         refundAndCancelCreatorGroup(orderId, buyerUserId = userId, creatorId = creatorId, cancelReason = cancelReason)  // 환불 먼저 성공해야 커밋
@@ -799,10 +814,11 @@ class OrderService(
                     recipientId = creatorId,
                     cancelledById = userId,
                     orderId = orderId,
+                    orderNumber = orderNumber,
                     recipientIsSeller = true
                 )
             } catch (e: Exception) {
-                logger.error("주문 그룹 취소 알림 전송 실패: orderId=$orderId, error=${e.message}", e)
+                logger.error("주문 그룹 취소 알림 전송 실패: orderId={}, error={}", orderId, e.message, e)
             }
         }
 
@@ -810,7 +826,11 @@ class OrderService(
             val order = orderRepository.findOrderById(orderId)
                 ?: throw OrderNotFoundException(Errors.Commerce.Order.ORDER_NOT_FOUND)
             val payment = paymentRepository.findByOrderId(orderId)
-            orderResponseAssembler.buildOrderResponseInTransaction(order, orderResponseAssembler.fetchOrderItemsWithProducts(orderId).itemsWithProducts, payment)
+            orderResponseAssembler.buildOrderResponseInTransaction(
+                order,
+                orderResponseAssembler.fetchOrderItemsWithProducts(orderId).itemsWithProducts,
+                payment
+            )
         }
     }
 
@@ -820,7 +840,7 @@ class OrderService(
             shippingStatus == ShippingStatus.PREPARING
     }
 
-    // =====  판매자 주문 처리 =====
+    // ===== 판매자 주문 처리 =====
 
     suspend fun getCreatorOrders(
         creatorId: Int,
@@ -849,14 +869,14 @@ class OrderService(
         creatorId: Int,
         request: UpdateOrderStatusRequest
     ): OrderResponse {
-        // 권한 검증 + buyerUserId 확보
-        val buyerUserId = query {
+        // 권한 검증 + 구매자·주문번호 확보
+        val (buyerUserId, orderNumber) = query {
             requireCreatorRole(userRepository, creatorId)
             val order = orderRepository.findOrderById(orderId)
                 ?: throw OrderNotFoundException(Errors.Commerce.Order.ORDER_NOT_FOUND)
             orderRepository.findCreatorShipment(orderId, creatorId)
                 ?: throw ForbiddenException(Errors.Commerce.Order.ORDER_UPDATE_PERMISSION_DENIED)
-            order.userId
+            order.userId to order.orderNumber
         }
 
         when (request.status) {
@@ -888,11 +908,11 @@ class OrderService(
                         userId = buyerUserId, creatorId = creatorId, orderId = orderId
                     )
                     OrderStatus.CANCELLED -> notificationSender.sendOrderCancelledNotification(
-                        recipientId = buyerUserId, cancelledById = creatorId, orderId = orderId
+                        recipientId = buyerUserId, cancelledById = creatorId, orderId = orderId, orderNumber = orderNumber
                     )
                 }
             } catch (e: Exception) {
-                logger.error("주문 상태 변경 알림 전송 실패: orderId=$orderId, error=${e.message}", e)
+                logger.error("주문 상태 변경 알림 전송 실패: orderId={}, error={}", orderId, e.message, e)
             }
         }
 

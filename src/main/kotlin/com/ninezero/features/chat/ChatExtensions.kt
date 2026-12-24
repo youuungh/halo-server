@@ -12,7 +12,7 @@ import com.ninezero.features.chat.presentation.models.response.LastMessageInfo
 import com.ninezero.features.chat.presentation.models.response.MessageResponse
 import com.ninezero.features.chat.presentation.models.response.PostMessageInfo
 import com.ninezero.features.chat.presentation.models.response.ProductMessageInfo
-import com.ninezero.features.commerce.dealPricingAt
+import com.ninezero.features.commerce.domain.dealPricingAt
 import com.ninezero.features.social.presentation.models.response.MediaItemResponse
 import com.ninezero.features.user.presentation.models.response.UserSummaryResponse
 import kotlinx.serialization.json.Json
@@ -50,11 +50,18 @@ fun ChatRoomDao.toChatRoomResponse(
         lastMessage = lastMessage,
         unreadCount = unreadCount,
         isArchived = isArchived,
+        isMuted = isMutedBy(currentUserId),
         isBlockedByMe = isBlockedByMe,
         isBlockedByOther = isBlockedByOther,
         createdAt = createdAt,
         updatedAt = updatedAt
     )
+}
+
+fun ChatRoomDao.isMutedBy(userId: Int): Boolean = when (userId) {
+    user1Id -> user1Muted
+    user2Id -> user2Muted
+    else -> false
 }
 
 fun MessageDao.toMessageResponse(
@@ -121,7 +128,7 @@ fun MessageDao.toMessageResponse(
             postId = post.id.value,
             content = if (postCanAccess) post.content.take(100) else "",
             authorName = postAuthor.displayName ?: postAuthor.username,
-            authorAvatarUrl = postAuthor.avatarUrl,
+            authorAvatarUrl = postAuthor.avatarThumbUrl ?: postAuthor.avatarUrl,
             imageUrl = mediaList.firstOrNull(),
             mediaAttachments = mediaList,
             mediaType = mediaType ?: firstMedia?.type?.name,

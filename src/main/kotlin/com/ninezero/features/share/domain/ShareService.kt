@@ -149,8 +149,8 @@ class ShareService(
         clientTempId: String? = null,
         messageTempId: String? = null
     ): ShareDelivery {
-        val roomMap = mutableMapOf<Int, Int>()  // recipientId -> roomId
-        val newMessages = mutableMapOf<Int, RoomMessages>()  // recipientId -> 이번에 만든 메시지
+        val roomMap = mutableMapOf<Int, Int>()  // recipientId → roomId
+        val newMessages = mutableMapOf<Int, RoomMessages>()  // recipientId → 이번에 만든 메시지
         var linkDelivered = false
 
         recipientIds.forEach { recipientId ->
@@ -223,7 +223,7 @@ class ShareService(
             try {
                 messageService.pushToUser(currentUserId, newMessages.values.flatMap { it.messageIds })  // 내 기기들에도 반영
             } catch (e: Exception) {
-                logger.error("공유 실시간 반영 실패: $logContext, error=${e.message}", e)
+                logger.error("공유 실시간 반영 실패: {}, error={}", logContext, e.message, e)
             }
             newMessages.forEach { (recipientId, room) ->
                 try {
@@ -231,7 +231,7 @@ class ShareService(
                     messageService.pushToUser(recipientId, room.messageIds)
                     notificationSender.sendChatMessageNotification(recipientId, currentUserId, room.roomId, preview)
                 } catch (e: Exception) {
-                    logger.error("공유 알림 전송 실패: $logContext, recipientId=$recipientId, error=${e.message}", e)
+                    logger.error("공유 알림 전송 실패: {}, recipientId={}, error={}", logContext, recipientId, e.message, e)
                 }
             }
         }

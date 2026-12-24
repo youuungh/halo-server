@@ -43,7 +43,9 @@ data class TossPaymentResponse(
     val method: String? = null,
     val approvedAt: String? = null,
     val receipt: TossReceipt? = null
-)
+) {
+    val isDone: Boolean get() = status == "DONE"
+}
 
 @Serializable
 data class TossReceipt(
@@ -90,7 +92,7 @@ sealed interface TossCancelResult {
     ) : TossCancelResult
 }
 
-// =====  빌링 =====
+// ===== 빌링 =====
 
 @Serializable
 private data class BillingIssueRequestBody(val authKey: String, val customerKey: String)
@@ -347,7 +349,7 @@ class TossPaymentClient {
             response.status.isSuccess() ->
                 jsonConfig.decodeFromString<TossPaymentResponse>(response.bodyAsText())
             response.status.value == 404 -> null  // 결제 기록 없음 = 미결제
-            else -> error("토스 결제 조회 실패: status=${response.status.value}")  // 예외라 정리 스케줄러가 미결제 오인취소 대신 스킵
+            else -> error("토스 결제 조회 실패: status=${response.status.value}")  // 예외라 정리 스케줄러가 미결제 오인취소 대신 건너뜀
         }
     }
 

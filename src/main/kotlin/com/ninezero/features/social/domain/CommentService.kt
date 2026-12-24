@@ -16,6 +16,8 @@ import com.ninezero.core.common.util.*
 import com.ninezero.core.database.entities.social.CommentDao
 import com.ninezero.core.database.entities.social.CommentMediaDao
 import com.ninezero.core.database.entities.social.CommentMediaTable
+import com.ninezero.core.database.entities.social.PostDao
+import com.ninezero.core.database.entities.user.UserDao
 import com.ninezero.core.storage.FileUploadService
 import com.ninezero.core.storage.ImageProcessingService
 import com.ninezero.core.storage.StorageConfig
@@ -29,6 +31,8 @@ import com.ninezero.features.social.data.FollowRepository
 import com.ninezero.features.social.data.LikeRepository
 import com.ninezero.features.social.data.PostRepository
 import com.ninezero.features.social.extractMentions
+import com.ninezero.features.social.findMentionIds
+import com.ninezero.features.social.mentionsIn
 import com.ninezero.features.social.presentation.models.response.*
 import com.ninezero.features.social.resolveMediaEditPlan
 import com.ninezero.features.social.toCommentResponse
@@ -37,6 +41,8 @@ import com.ninezero.features.upload.domain.MediaDraftService
 import com.ninezero.features.upload.domain.validateImageParts
 import com.ninezero.features.user.data.BlockedUserRepository
 import com.ninezero.features.user.data.UserRepository
+import com.ninezero.features.user.presentation.models.response.UserPreviewResponse
+import com.ninezero.features.user.presentation.models.response.UserSummaryResponse
 import com.ninezero.features.user.toUserPreviewResponse
 import com.ninezero.features.user.toUserSummaryResponse
 import kotlinx.coroutines.CoroutineScope
@@ -63,7 +69,12 @@ class CommentService(
 ) {
     private val logger = logger()
 
-    // =====  댓글 작성 =====
+    private companion object {
+        const val REPLY_PREVIEW_LIMIT = 3
+        const val COMMENT_THREAD_MAX_DEPTH = 50
+    }
+
+    // ===== 댓글 작성 =====
 
     suspend fun createComment(
         userId: Int,
@@ -81,16 +92,11 @@ class CommentService(
         // 같은 요청이 반복되면 만든 댓글을 그대로
         clientRequestId?.let { requestId ->
             query {
-                commentRepository.findCommentByClientRequestId(userId, requestId)?.let { existing ->
-                    val author = userRepository.findUserById(userId)?.toUserSummaryResponse()
-                        ?: throw UserNotFoundException(Errors.User.USER_NOT_FOUND)
-                    val mediaItems = batchLoadCommentMediaItems(listOf(existing.id.value))[existing.id.value] ?: emptyList()
-                    existing.toCommentResponse(author = author, mediaItems = mediaItems)
-                }
+                commentRepository.findCommentByClientRequestId(userId, requestId)?.let { buildOwnCommentResponse(it) }
             }?.let { return it }
         }
 
-        val (response, parentCommentOwnerId, postOwnerId, media) = query {
+        val created = query {
             val post = postRepository.findPostById(postId)
                 ?: throw PostNotFoundException(Errors.Social.Post.POST_NOT_FOUND)
 
@@ -103,22 +109,7 @@ class CommentService(
                 throw ForbiddenException(Errors.Social.Comment.LOCKED_POST_COMMENT_DENIED)
             }
 
-            var parentOwnerId: Int? = null
-
-            if (parentCommentId != null) {
-                val parentComment = commentRepository.findCommentById(parentCommentId)
-                    ?: throw CommentNotFoundException(Errors.Social.Comment.PARENT_COMMENT_NOT_FOUND)
-
-                if (parentComment.postId != postId) {
-                    throw InvalidInputException(Errors.Social.Comment.INVALID_PARENT_COMMENT)
-                }
-
-                if (blockedUserRepository.isBlockedEither(userId, parentComment.userId)) {
-                    throw UserBlockedException(Errors.User.Block.USER_BLOCKED)
-                }
-
-                parentOwnerId = parentComment.userId
-            }
+            val parentOwnerId = parentCommentId?.let { requireReplyTarget(it, postId, userId) }
 
             val createdComment = commentRepository.createComment(
                 userId = userId,
@@ -143,74 +134,27 @@ class CommentService(
 
             val author = userRepository.findUserById(userId)?.toUserSummaryResponse()
                 ?: throw UserNotFoundException(Errors.User.USER_NOT_FOUND)
-            CreatedComment(createdComment.toCommentResponse(author = author, mediaItems = mediaItems), parentOwnerId, post.userId, media)
+            val response = createdComment.toCommentResponse(
+                author = author,
+                mediaItems = mediaItems,
+                mentionIds = userRepository.findMentionIds(listOf(trimmedContent))
+            )
+            CreatedComment(response, parentOwnerId, post.userId, media)
         }
-        val commentId = response.id
 
-        launchCommentVideoTranscode(coroutineScope, videoProcessingService, fileUploadService, media)
+        launchCommentVideoTranscode(coroutineScope, videoProcessingService, fileUploadService, created.media)
 
         // 댓글 수가 담긴 포스트 상세 캐시
         cacheService.deletePattern(CacheKeys.Patterns.post(postId))
-        // 내 목록 캐시(탐색·인기·커뮤니티 등)의 좋아요·저장·댓글 수가 옛 값으로 앱 캐시를 덮지 않게
+        // 내 목록 캐시의 옛 좋아요·댓글 수가 앱을 덮지 않게
         cacheService.deletePattern(CacheKeys.Patterns.userScoped(userId))
 
-        coroutineScope.launch {  // 커밋 후 알림 발송
-            try {
-                if (parentCommentId != null && parentCommentOwnerId != null) {
-                    notificationSender.sendReplyNotification(
-                        commentOwnerId = parentCommentOwnerId,
-                        replierId = userId,
-                        postId = postId,
-                        commentId = commentId,
-                        parentCommentId = parentCommentId
-                    )
-                } else {
-                    notificationSender.sendCommentNotification(
-                        postOwnerId = postOwnerId,
-                        commenterId = userId,
-                        postId = postId,
-                        commentId = commentId
-                    )
-                }
+        launchCreatedNotifications(created, commenterId = userId)  // 커밋 후 알림 발송
 
-                val mentions = extractMentions(trimmedContent)
-                if (mentions.isNotEmpty()) {
-                    // 답글·댓글 알림을 이미 받은 사람은 멘션 알림 중복 제외
-                    val alreadyNotifiedId = parentCommentOwnerId ?: postOwnerId
-                    val mentionTargets = query {
-                        val post = postRepository.findPostById(postId)
-                        // 멘션 사용자명 일괄 조회
-                        val users = userRepository.findUsersByUsernames(mentions)
-                            .filter { it.id.value != userId && it.id.value != alreadyNotifiedId }
-                        // 차단 관계는 대상마다가 아니라 한 번에 조회
-                        val blockRelatedUserIds = blockedUserRepository.findBlockRelatedUserIds(userId)
-
-                        users.filter { mentionedUser ->
-                            mentionedUser.id.value !in blockRelatedUserIds
-                        }.map { mentionedUser ->
-                            // 글에 접근 못 하는 대상에겐 본문 미리보기 숨김
-                            mentionedUser.id.value to (post != null && postService.checkPostAccess(mentionedUser.id.value, post))
-                        }
-                    }
-
-                    mentionTargets.forEach { (mentionedUserId, canViewContent) ->
-                        notificationSender.sendMentionNotification(
-                            mentionedUserId = mentionedUserId,
-                            mentionerId = userId,
-                            postId = postId,
-                            commentId = commentId,
-                            content = trimmedContent,
-                            canViewContent = canViewContent
-                        )
-                    }
-                }
-            } catch (e: Exception) {
-                logger.error("댓글 알림 전송 실패: commentId=$commentId, error=${e.message}", e)
-            }
-        }
-
-        return response
+        return created.response
     }
+
+    // ===== 댓글 조회 =====
 
     /** 댓글 조상 체인 조회 */
     suspend fun getCommentThread(commentId: Int, currentUserId: Int? = null): List<CommentResponse> {
@@ -232,36 +176,8 @@ class CommentService(
                 depth++
             }
 
-            // 작성자·좋아요·북마크·미디어 일괄 조회
-            val ids = chain.map { it.id.value }
-            val userMap = userRepository.findUsersByIds(chain.map { it.userId }.distinct())
-                .associateBy { it.id.value }
-            val followStatusMap = if (currentUserId != null) {
-                followRepository.checkMultipleFollowStatus(currentUserId, chain.map { it.userId }.distinct())
-            } else emptyMap()
-            val likeStatusMap = if (currentUserId != null) {
-                likeRepository.checkMultipleLikes(currentUserId, LikeType.COMMENT, ids)
-            } else emptyMap()
-            val bookmarkStatusMap = if (currentUserId != null) {
-                bookmarkRepository.checkMultipleBookmarks(currentUserId, BookmarkTargetType.COMMENT, ids)
-            } else emptyMap()
-            val mediaItemsMap = batchLoadCommentMediaItems(ids)
-            val blockedUserIds = if (currentUserId != null) {
-                blockedUserRepository.findBlockRelatedUserIds(currentUserId)
-            } else emptySet()
-
-            chain.map { comment ->
-                val author = userMap[comment.userId]?.toUserSummaryResponse(isFollowing = followStatusMap[comment.userId])
-                    ?: throw UserNotFoundException(Errors.User.USER_NOT_FOUND)
-                comment.toCommentResponse(
-                    author = author,
-                    currentUserId = currentUserId,
-                    isLiked = likeStatusMap[comment.id.value] ?: false,
-                    isBookmarked = bookmarkStatusMap[comment.id.value] ?: false,
-                    isBlocked = comment.userId in blockedUserIds,
-                    mediaItems = mediaItemsMap[comment.id.value] ?: emptyList()
-                )
-            }
+            val context = loadCommentContext(chain, currentUserId)
+            chain.map { it.toCommentResponse(context) }
         }
     }
 
@@ -319,83 +235,26 @@ class CommentService(
     ): List<CommentResponse> {
         if (comments.isEmpty()) return emptyList()
 
-        val blockedUserIds = if (currentUserId != null) {
-            blockedUserRepository.findBlockRelatedUserIds(currentUserId)
-        } else {
-            emptySet()
-        }
-
-        val commentIds = comments.map { it.id.value }
-        val repliesByParentId = commentRepository.findRepliesByParentIds(commentIds)
+        val repliesByParentId = commentRepository.findRepliesByParentIds(comments.map { it.id.value })
             .groupBy { it.parentCommentId ?: 0 }
         // 미리보기 답글만 일괄 조회
         val previewRepliesByParentId = repliesByParentId.mapValues { (_, list) -> list.take(REPLY_PREVIEW_LIMIT) }
-        val previewReplies = previewRepliesByParentId.values.flatten()
-
-        val allUserIds = (comments + previewReplies).map { it.userId }.distinct()
-        val userMap = userRepository.findUsersByIds(allUserIds).associateBy { it.id.value }
-        val followStatusMap = if (currentUserId != null) {
-            followRepository.checkMultipleFollowStatus(currentUserId, allUserIds)
-        } else emptyMap()
-
-        val allCommentIds = commentIds + previewReplies.map { it.id.value }
-        val likeStatusMap = if (currentUserId != null) {
-            likeRepository.checkMultipleLikes(currentUserId, LikeType.COMMENT, allCommentIds)
-        } else {
-            emptyMap()
-        }
-
-        val bookmarkStatusMap = if (currentUserId != null) {
-            bookmarkRepository.checkMultipleBookmarks(currentUserId, BookmarkTargetType.COMMENT, allCommentIds)
-        } else {
-            emptyMap()
-        }
-
-        val mediaItemsMap = batchLoadCommentMediaItems(allCommentIds)
-
-        fun authorOf(comment: CommentDao) = userMap[comment.userId]
-            ?.toUserSummaryResponse(isFollowing = followStatusMap[comment.userId])
-            ?: throw UserNotFoundException(Errors.User.USER_NOT_FOUND)
+        val context = loadCommentContext(comments + previewRepliesByParentId.values.flatten(), currentUserId)
 
         return comments.map { comment ->
-            // 답글은 미리보기 슬라이스만 렌더
             val replies = previewRepliesByParentId[comment.id.value] ?: emptyList()
-            val replyCount = repliesByParentId[comment.id.value]?.size ?: 0
-
-            val firstReply = replies.firstOrNull()?.let { reply ->
-                reply.toCommentResponse(
-                    author = authorOf(reply),
-                    currentUserId = currentUserId,
-                    isLiked = likeStatusMap[reply.id.value] ?: false,
-                    isBookmarked = bookmarkStatusMap[reply.id.value] ?: false,
-                    isBlocked = reply.userId in blockedUserIds,
-                    mediaItems = mediaItemsMap[reply.id.value] ?: emptyList()
-                )
-            }
-
-            val hasMoreReplies = replyCount > 1
-            val replyPreviewUsers = if (hasMoreReplies) {
-                replies.drop(1).take(REPLY_PREVIEW_LIMIT - 1).mapNotNull { userMap[it.userId]?.toUserPreviewResponse() }
-            } else {
-                emptyList()
-            }
+            val moreReplyCount = ((repliesByParentId[comment.id.value]?.size ?: 0) - 1).coerceAtLeast(0)
 
             comment.toCommentResponse(
-                author = authorOf(comment),
-                currentUserId = currentUserId,
-                isLiked = likeStatusMap[comment.id.value] ?: false,
-                isBookmarked = bookmarkStatusMap[comment.id.value] ?: false,
-                isBlocked = comment.userId in blockedUserIds,
-                firstReply = firstReply,
-                hasMoreReplies = hasMoreReplies,
-                moreReplyCount = if (hasMoreReplies) replyCount - 1 else 0,
-                replyPreviewUsers = replyPreviewUsers,
-                mediaItems = mediaItemsMap[comment.id.value] ?: emptyList()
+                context = context,
+                firstReply = replies.firstOrNull()?.toCommentResponse(context),
+                moreReplyCount = moreReplyCount,
+                replyPreviewUsers = replies.drop(1).mapNotNull { context.users[it.userId]?.toUserPreviewResponse() }
             )
         }
     }
 
-    // =====  댓글 수정·삭제 =====
+    // ===== 댓글 수정·삭제 =====
 
     suspend fun updateComment(
         commentId: Int,
@@ -418,14 +277,7 @@ class CommentService(
             val updatedComment = commentRepository.updateComment(commentId, trimmedContent)
                 ?: throw CommentUpdateFailedException(Errors.Social.Comment.COMMENT_UPDATE_FAILED)
 
-            val author = userRepository.findUserById(userId)?.toUserSummaryResponse()
-                ?: throw UserNotFoundException(Errors.User.USER_NOT_FOUND)
-
-            val isLiked = likeRepository.isLiked(userId, LikeType.COMMENT, updatedComment.id.value)
-            val isBookmarked = bookmarkRepository.isBookmarked(userId, BookmarkTargetType.COMMENT, updatedComment.id.value)
-            val mediaItems = batchLoadCommentMediaItems(listOf(updatedComment.id.value))[updatedComment.id.value] ?: emptyList()
-
-            updatedComment.toCommentResponse(author = author, isLiked = isLiked, isBookmarked = isBookmarked, mediaItems = mediaItems)
+            buildOwnCommentResponse(updatedComment)
         }
     }
 
@@ -450,7 +302,7 @@ class CommentService(
             comment.isBlinded = false  // 작성자 화면에서도 사라짐
             comment.isDeleted = keepsPlaceholder
 
-            // 댓글 수는 지운 1개만, 부모 답글 수는 부모 아래 자리가 생기거나 사라질 때만
+            // 댓글 수는 지운 1개만, 답글 수는 자리가 변할 때만
             if (wasActive) {
                 postRepository.decrementCommentCount(postId)
             }
@@ -478,7 +330,7 @@ class CommentService(
         cacheService.deletePattern(CacheKeys.Patterns.userScoped(userId))
     }
 
-    // =====  사용자 댓글 스레드 =====
+    // ===== 사용자 댓글 스레드 =====
 
     suspend fun getUserCommentThreads(
         userId: Int,
@@ -517,38 +369,17 @@ class CommentService(
                 emptyList()
             }
             val parentCommentMap = parentComments.associateBy { it.id.value }
-
-            val blockedUserIds = if (currentUserId != null) {
-                blockedUserRepository.findBlockRelatedUserIds(currentUserId)
-            } else {
-                emptySet()
-            }
-
             val allComments = userComments + parentComments
 
             val postIds = allComments.map { it.postId }.distinct()
             val posts = postRepository.findPostsByIdsWithDeleted(postIds)
             val postMap = posts.associateBy { it.id.value }
 
-            val allUserIds = (allComments.map { it.userId } + posts.flatMap { listOfNotNull(it.userId, it.creatorId) }).toSet()
-            val users = userRepository.findUsersByIds(allUserIds)
-            val userMap = users.associateBy { it.id.value }
-            val followStatusMap = if (currentUserId != null) {
-                followRepository.checkMultipleFollowStatus(currentUserId, allUserIds)
-            } else emptyMap()
-
-            val allCommentIds = allComments.map { it.id.value }
-            val likeStatusMap = if (currentUserId != null) {
-                likeRepository.checkMultipleLikes(currentUserId, LikeType.COMMENT, allCommentIds)
-            } else {
-                emptyMap()
-            }
-
-            val commentBookmarkStatusMap = if (currentUserId != null) {
-                bookmarkRepository.checkMultipleBookmarks(currentUserId, BookmarkTargetType.COMMENT, allCommentIds)
-            } else {
-                emptyMap()
-            }
+            val context = loadCommentContext(
+                comments = allComments,
+                currentUserId = currentUserId,
+                extraUserIds = posts.flatMap { listOfNotNull(it.userId, it.creatorId) }
+            )
 
             val postLikeStatusMap = if (currentUserId != null) {
                 likeRepository.checkMultipleLikes(currentUserId, LikeType.POST, postIds)
@@ -560,8 +391,6 @@ class CommentService(
             } else {
                 emptyMap()
             }
-
-            val commentMediaItemsMap = batchLoadCommentMediaItems(allCommentIds)
             val postMediaItemsMap = batchLoadPostMediaItems(postIds)
 
             // 접근 권한 없으면 excerpt·미디어 제거
@@ -574,101 +403,40 @@ class CommentService(
                 // 비밀글 스레드는 비참여자에게 완전 제외
                 if (post.isSecret && !canAccessPost) return@mapNotNull null
 
-                val threadCommentsList = mutableListOf<ThreadCommentResponse>()
+                val parent = userComment.parentCommentId?.let { parentCommentMap[it] }
+                val parentAuthor = parent?.let { context.findAuthor(it.userId) ?: return@mapNotNull null }
+                val userCommentAuthor = context.findAuthor(userComment.userId) ?: return@mapNotNull null
+                val postAuthor = context.findAuthor(post.userId) ?: return@mapNotNull null
 
-                userComment.parentCommentId?.let { parentId ->
-                    val parent = parentCommentMap[parentId] ?: return@let
-                    val parentAuthor = userMap[parent.userId]?.toUserSummaryResponse(isFollowing = followStatusMap[parent.userId])
-                        ?: return@mapNotNull null
-                    val isParentBlocked = parent.userId in blockedUserIds
-                    val isParentOwnBlinded = parent.isBlinded && parent.userId == currentUserId
-                    val isParentDeleted = !parent.isActive && !isParentOwnBlinded
-
-                    threadCommentsList.add(
-                        ThreadCommentResponse(
-                            id = parent.id.value,
-                            content = if (isParentBlocked || isParentDeleted) "" else parent.content,
-                            mediaItems = if (isParentBlocked || isParentDeleted) {
-                                emptyList()
-                            } else {
-                                commentMediaItemsMap[parent.id.value] ?: emptyList()
-                            },
-                            author = parentAuthor,
-                            replyTo = null,
-                            createdAt = parent.createdAt,
-                            likeCount = parent.likeCount,
-                            replyCount = parent.replyCount,
-                            isLiked = likeStatusMap[parent.id.value] ?: false,
-                            isBookmarked = commentBookmarkStatusMap[parent.id.value] ?: false,
-                            isProfileUser = parent.userId == userId,
-                            isBlocked = isParentBlocked,
-                            isDeleted = isParentDeleted,
-                            isBlinded = parent.isBlinded
-                        )
+                val parentResponse = if (parent != null && parentAuthor != null) {
+                    val isOwnBlinded = parent.isBlinded && parent.userId == currentUserId
+                    parent.toThreadCommentResponse(
+                        context = context,
+                        author = parentAuthor,
+                        isProfileUser = parent.userId == userId,
+                        isBlocked = parent.userId in context.blockedUserIds,
+                        isDeleted = !parent.isActive && !isOwnBlinded
                     )
+                } else {
+                    null
                 }
-
-                val userCommentAuthor = userMap[userComment.userId]?.toUserSummaryResponse(isFollowing = followStatusMap[userComment.userId])
-                    ?: return@mapNotNull null
-
-                val userCommentReplyTo = userComment.parentCommentId?.let { parentId ->
-                    parentCommentMap[parentId]?.let { parent ->
-                        userMap[parent.userId]?.toUserSummaryResponse(isFollowing = followStatusMap[parent.userId])
-                    }
-                }
-
-                threadCommentsList.add(
-                    ThreadCommentResponse(
-                        id = userComment.id.value,
-                        content = userComment.content,
-                        mediaItems = commentMediaItemsMap[userComment.id.value] ?: emptyList(),
-                        author = userCommentAuthor,
-                        replyTo = userCommentReplyTo,
-                        createdAt = userComment.createdAt,
-                        likeCount = userComment.likeCount,
-                        replyCount = userComment.replyCount,
-                        isLiked = likeStatusMap[userComment.id.value] ?: false,
-                        isBookmarked = commentBookmarkStatusMap[userComment.id.value] ?: false,
-                        isProfileUser = true,
-                        isBlocked = false,
-                        isBlinded = userComment.isBlinded
-                    )
-                )
-
-                // HIDDEN은 삭제와 구분해 표기
-                val isPostHidden = !post.isActive && post.status == PostStatus.HIDDEN
-                val isPostDeleted = !post.isActive && !isPostHidden
-                val postAuthor = userMap[post.userId]?.toUserSummaryResponse(isFollowing = followStatusMap[post.userId])
-                    ?: return@mapNotNull null
-
-                // 삭제·숨김·잠금이면 excerpt·미디어 제거
-                val hideContent = isPostDeleted || isPostHidden || !canAccessPost
-                val postSummary = CommentPostSummaryResponse(
-                    id = post.id.value,
-                    contextType = post.contextType,
-                    excerpt = if (hideContent) "" else post.content,
-                    mediaItems = if (hideContent) {
-                        emptyList()
-                    } else {
-                        postMediaItemsMap[post.id.value] ?: emptyList()
-                    },
-                    author = postAuthor,
-                    creator = post.creatorId?.let { userMap[it]?.toUserSummaryResponse(isFollowing = followStatusMap[it]) },
-                    likeCount = if (isPostDeleted || isPostHidden) 0 else post.likeCount,
-                    commentCount = if (isPostDeleted || isPostHidden) 0 else post.commentCount,
-                    isLiked = if (isPostDeleted || isPostHidden) false else postLikeStatusMap[post.id.value] ?: false,
-                    isBookmarked = if (isPostDeleted || isPostHidden) false else postBookmarkStatusMap[post.id.value] ?: false,
-                    isDeleted = isPostDeleted,
-                    isHidden = isPostHidden,
-                    requiredTier = post.requiredTier,
-                    isSecret = post.isSecret,
-                    canAccess = canAccessPost,
-                    createdAt = post.createdAt
+                val userCommentResponse = userComment.toThreadCommentResponse(
+                    context = context,
+                    author = userCommentAuthor,
+                    replyTo = parentAuthor,
+                    isProfileUser = true
                 )
 
                 CommentThreadResponse(
-                    comments = threadCommentsList,
-                    post = postSummary
+                    comments = listOfNotNull(parentResponse, userCommentResponse),
+                    post = post.toCommentPostSummaryResponse(
+                        author = postAuthor,
+                        creator = post.creatorId?.let { context.findAuthor(it) },
+                        mediaItems = postMediaItemsMap[post.id.value] ?: emptyList(),
+                        isLiked = postLikeStatusMap[post.id.value] ?: false,
+                        isBookmarked = postBookmarkStatusMap[post.id.value] ?: false,
+                        canAccess = canAccessPost
+                    )
                 )
             }
 
@@ -676,7 +444,7 @@ class CommentService(
         }
     }
 
-    // =====  댓글 미디어 =====
+    // ===== 댓글 미디어 =====
 
     /** 미디어 포함 댓글 수정 */
     suspend fun updateCommentWithMedia(
@@ -751,13 +519,7 @@ class CommentService(
                     CommentMediaDao.findById(mediaId)?.delete()
                 }
 
-                val author = userRepository.findUserById(userId)?.toUserSummaryResponse()
-                    ?: throw UserNotFoundException(Errors.User.USER_NOT_FOUND)
-
-                val isLiked = likeRepository.isLiked(userId, LikeType.COMMENT, updatedComment.id.value)
-                val isBookmarked = bookmarkRepository.isBookmarked(userId, BookmarkTargetType.COMMENT, updatedComment.id.value)
-                val mediaItems = batchLoadCommentMediaItems(listOf(updatedComment.id.value))[updatedComment.id.value] ?: emptyList()
-                updatedComment.toCommentResponse(author = author, isLiked = isLiked, isBookmarked = isBookmarked, mediaItems = mediaItems)
+                buildOwnCommentResponse(updatedComment)
             }
 
             fileUploadService.deleteByUrls(mediaAttachmentsToDelete)  // 커밋 후 구 파일 삭제
@@ -796,6 +558,218 @@ class CommentService(
         )
     }
 
+    // ===== 응답 조립 =====
+
+    /** 댓글들의 작성자·좋아요·미디어 일괄 조회 */
+    private suspend fun loadCommentContext(
+        comments: List<CommentDao>,
+        currentUserId: Int?,
+        extraUserIds: Collection<Int> = emptyList()
+    ): CommentContext {
+        val userIds = (comments.map { it.userId } + extraUserIds).toSet()
+        val commentIds = comments.map { it.id.value }
+
+        return CommentContext(
+            currentUserId = currentUserId,
+            users = userRepository.findUsersByIds(userIds).associateBy { it.id.value },
+            followStatus = currentUserId?.let { followRepository.checkMultipleFollowStatus(it, userIds) } ?: emptyMap(),
+            likeStatus = currentUserId
+                ?.let { likeRepository.checkMultipleLikes(it, LikeType.COMMENT, commentIds) }
+                ?: emptyMap(),
+            bookmarkStatus = currentUserId
+                ?.let { bookmarkRepository.checkMultipleBookmarks(it, BookmarkTargetType.COMMENT, commentIds) }
+                ?: emptyMap(),
+            blockedUserIds = currentUserId?.let { blockedUserRepository.findBlockRelatedUserIds(it) } ?: emptySet(),
+            mediaItems = batchLoadCommentMediaItems(commentIds),
+            mentionIds = userRepository.findMentionIds(comments.map { it.content })
+        )
+    }
+
+    /** 방금 쓰거나 고친 내 댓글 응답 */
+    private suspend fun buildOwnCommentResponse(comment: CommentDao): CommentResponse {
+        val commentId = comment.id.value
+        val author = userRepository.findUserById(comment.userId)?.toUserSummaryResponse()
+            ?: throw UserNotFoundException(Errors.User.USER_NOT_FOUND)
+
+        return comment.toCommentResponse(
+            author = author,
+            isLiked = likeRepository.isLiked(comment.userId, LikeType.COMMENT, commentId),
+            isBookmarked = bookmarkRepository.isBookmarked(comment.userId, BookmarkTargetType.COMMENT, commentId),
+            mediaItems = batchLoadCommentMediaItems(listOf(commentId))[commentId] ?: emptyList(),
+            mentionIds = userRepository.findMentionIds(listOf(comment.content))
+        )
+    }
+
+    private fun CommentDao.toCommentResponse(
+        context: CommentContext,
+        firstReply: CommentResponse? = null,
+        moreReplyCount: Int = 0,
+        replyPreviewUsers: List<UserPreviewResponse> = emptyList()
+    ): CommentResponse = toCommentResponse(
+        author = context.findAuthor(userId) ?: throw UserNotFoundException(Errors.User.USER_NOT_FOUND),
+        currentUserId = context.currentUserId,
+        isLiked = context.likeStatus[id.value] ?: false,
+        isBookmarked = context.bookmarkStatus[id.value] ?: false,
+        isBlocked = userId in context.blockedUserIds,
+        firstReply = firstReply,
+        hasMoreReplies = moreReplyCount > 0,
+        moreReplyCount = moreReplyCount,
+        replyPreviewUsers = replyPreviewUsers,
+        mediaItems = context.mediaItems[id.value] ?: emptyList(),
+        mentionIds = context.mentionIds
+    )
+
+    private fun CommentDao.toThreadCommentResponse(
+        context: CommentContext,
+        author: UserSummaryResponse,
+        isProfileUser: Boolean,
+        replyTo: UserSummaryResponse? = null,
+        isBlocked: Boolean = false,
+        isDeleted: Boolean = false
+    ): ThreadCommentResponse {
+        val hideContent = isBlocked || isDeleted
+        val visibleContent = if (hideContent) "" else content
+
+        return ThreadCommentResponse(
+            id = id.value,
+            content = visibleContent,
+            mentions = mentionsIn(visibleContent, context.mentionIds),
+            mediaItems = if (hideContent) emptyList() else context.mediaItems[id.value] ?: emptyList(),
+            author = author,
+            replyTo = replyTo,
+            createdAt = createdAt,
+            likeCount = likeCount,
+            replyCount = replyCount,
+            isLiked = context.likeStatus[id.value] ?: false,
+            isBookmarked = context.bookmarkStatus[id.value] ?: false,
+            isProfileUser = isProfileUser,
+            isBlocked = isBlocked,
+            isDeleted = isDeleted,
+            isBlinded = isBlinded
+        )
+    }
+
+    private fun PostDao.toCommentPostSummaryResponse(
+        author: UserSummaryResponse,
+        creator: UserSummaryResponse?,
+        mediaItems: List<MediaItemResponse>,
+        isLiked: Boolean,
+        isBookmarked: Boolean,
+        canAccess: Boolean
+    ): CommentPostSummaryResponse {
+        // HIDDEN은 삭제와 구분해 표기
+        val isHidden = !isActive && status == PostStatus.HIDDEN
+        val hideContent = !isActive || !canAccess
+
+        return CommentPostSummaryResponse(
+            id = id.value,
+            contextType = contextType,
+            excerpt = if (hideContent) "" else content,
+            mediaItems = if (hideContent) emptyList() else mediaItems,
+            author = author,
+            creator = creator,
+            likeCount = if (isActive) likeCount else 0,
+            commentCount = if (isActive) commentCount else 0,
+            isLiked = isActive && isLiked,
+            isBookmarked = isActive && isBookmarked,
+            isDeleted = !isActive && !isHidden,
+            isHidden = isHidden,
+            requiredTier = requiredTier,
+            isSecret = isSecret,
+            canAccess = canAccess,
+            createdAt = createdAt
+        )
+    }
+
+    // ===== 작성 알림 =====
+
+    private fun launchCreatedNotifications(created: CreatedComment, commenterId: Int) {
+        coroutineScope.launch {
+            try {
+                sendCommentOrReplyNotification(created, commenterId)
+                sendMentionNotifications(created, commenterId)
+            } catch (e: Exception) {
+                logger.error("댓글 알림 전송 실패: commentId={}, error={}", created.response.id, e.message, e)
+            }
+        }
+    }
+
+    private suspend fun sendCommentOrReplyNotification(created: CreatedComment, commenterId: Int) {
+        val comment = created.response
+        val parentOwnerId = created.parentCommentOwnerId
+
+        if (comment.parentCommentId != null && parentOwnerId != null) {
+            val canViewContent = query {
+                postRepository.findPostById(comment.postId)?.let { postService.checkPostAccess(parentOwnerId, it) } == true
+            }
+            notificationSender.sendReplyNotification(
+                commentOwnerId = parentOwnerId,
+                replierId = commenterId,
+                postId = comment.postId,
+                commentId = comment.id,
+                parentCommentId = comment.parentCommentId,
+                content = comment.content,
+                canViewContent = canViewContent
+            )
+        } else {
+            notificationSender.sendCommentNotification(
+                postOwnerId = created.postOwnerId,
+                commenterId = commenterId,
+                postId = comment.postId,
+                commentId = comment.id,
+                content = comment.content
+            )
+        }
+    }
+
+    private suspend fun sendMentionNotifications(created: CreatedComment, commenterId: Int) {
+        val comment = created.response
+        val mentions = extractMentions(comment.content)
+        if (mentions.isEmpty()) return
+
+        // 답글·댓글 알림을 이미 받은 사람은 언급 알림 중복 제외
+        val alreadyNotifiedId = created.parentCommentOwnerId ?: created.postOwnerId
+        val mentionTargets = query {
+            val post = postRepository.findPostById(comment.postId)
+            val blockRelatedUserIds = blockedUserRepository.findBlockRelatedUserIds(commenterId)
+
+            userRepository.findUsersByUsernames(mentions)
+                .map { it.id.value }
+                .filter { it != commenterId && it != alreadyNotifiedId && it !in blockRelatedUserIds }
+                // 글에 접근 못 하는 대상에겐 본문 미리보기 숨김
+                .map { it to (post != null && postService.checkPostAccess(it, post)) }
+        }
+
+        mentionTargets.forEach { (mentionedUserId, canViewContent) ->
+            notificationSender.sendMentionNotification(
+                mentionedUserId = mentionedUserId,
+                mentionerId = commenterId,
+                postId = comment.postId,
+                commentId = comment.id,
+                content = comment.content,
+                canViewContent = canViewContent
+            )
+        }
+    }
+
+    // ===== 권한 확인 =====
+
+    /** 답글을 달 수 있는 부모 댓글의 작성자 */
+    private suspend fun requireReplyTarget(parentCommentId: Int, postId: Int, userId: Int): Int {
+        val parentComment = commentRepository.findCommentById(parentCommentId)
+            ?: throw CommentNotFoundException(Errors.Social.Comment.PARENT_COMMENT_NOT_FOUND)
+
+        if (parentComment.postId != postId) {
+            throw InvalidInputException(Errors.Social.Comment.INVALID_PARENT_COMMENT)
+        }
+
+        if (blockedUserRepository.isBlockedEither(userId, parentComment.userId)) {
+            throw UserBlockedException(Errors.User.Block.USER_BLOCKED)
+        }
+
+        return parentComment.userId
+    }
+
     private suspend fun requireOwnedComment(
         commentId: Int,
         userId: Int,
@@ -816,8 +790,18 @@ class CommentService(
         val media: List<PreparedMedia>
     )
 
-    private companion object {
-        const val REPLY_PREVIEW_LIMIT = 3
-        const val COMMENT_THREAD_MAX_DEPTH = 50
+    /** 댓글 응답에 붙는 작성자·좋아요·미디어 */
+    private class CommentContext(
+        val currentUserId: Int?,
+        val users: Map<Int, UserDao>,
+        val followStatus: Map<Int, Boolean>,
+        val likeStatus: Map<Int, Boolean>,
+        val bookmarkStatus: Map<Int, Boolean>,
+        val blockedUserIds: Set<Int>,
+        val mediaItems: Map<Int, List<MediaItemResponse>>,
+        val mentionIds: Map<String, Int>
+    ) {
+        fun findAuthor(userId: Int): UserSummaryResponse? =
+            users[userId]?.toUserSummaryResponse(isFollowing = followStatus[userId])
     }
 }

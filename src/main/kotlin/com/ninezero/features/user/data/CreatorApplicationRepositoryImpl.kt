@@ -20,19 +20,6 @@ import org.jetbrains.exposed.v1.core.eq
 import org.jetbrains.exposed.v1.jdbc.*
 
 class CreatorApplicationRepositoryImpl : CreatorApplicationRepository {
-
-    /** 신청 목록 공통 조건 */
-    private fun buildApplicationListCondition(status: CreatorApplicationStatus?, search: String?): Op<Boolean> {
-        return Op.TRUE
-            .andIfNotNull(status?.let { CreatorApplicationTable.status eq it })
-            .andIfNotNull(
-                search?.let {
-                    val searchPattern = containsLikePattern(it)
-                    (UserProfileTable.displayName ilike searchPattern) or (UserTable.username ilike searchPattern)
-                }
-            )
-    }
-
     /** 크리에이터 신청 생성 */
     override suspend fun createApplication(
         userId: Int,
@@ -47,7 +34,7 @@ class CreatorApplicationRepositoryImpl : CreatorApplicationRepository {
         }
     }
 
-    /** 유저의 최신 신청 조회 */
+    /** 사용자의 최신 신청 조회 */
     override suspend fun findByUserId(userId: Int): CreatorApplicationDao? {
         return CreatorApplicationDao.find {
             CreatorApplicationTable.userId eq userId
@@ -99,6 +86,18 @@ class CreatorApplicationRepositoryImpl : CreatorApplicationRepository {
         ).toList()
     }
 
+    /** status별 신청 수 */
+    override suspend fun countByStatus(status: CreatorApplicationStatus?, search: String?): Int {
+        val count = CreatorApplicationTable.id.count()
+        return CreatorApplicationTable
+            .innerJoin(UserTable, { CreatorApplicationTable.userId }, { UserTable.id })
+            .leftJoin(UserProfileTable, { UserTable.id }, { UserProfileTable.userId })
+            .select(count)
+            .where { buildApplicationListCondition(status, search) }
+            .first()[count]
+            .toInt()
+    }
+
     /** 신청 승인 */
     override suspend fun approveApplication(applicationId: Int, adminId: Int): Int {
         val application = CreatorApplicationDao.findById(applicationId)
@@ -143,18 +142,6 @@ class CreatorApplicationRepositoryImpl : CreatorApplicationRepository {
         return true
     }
 
-    /** status별 신청 수 */
-    override suspend fun countByStatus(status: CreatorApplicationStatus?, search: String?): Int {
-        val count = CreatorApplicationTable.id.count()
-        return CreatorApplicationTable
-            .innerJoin(UserTable, { CreatorApplicationTable.userId }, { UserTable.id })
-            .leftJoin(UserProfileTable, { UserTable.id }, { UserProfileTable.userId })
-            .select(count)
-            .where { buildApplicationListCondition(status, search) }
-            .first()[count]
-            .toInt()
-    }
-
     /** 전체 신청 수 */
     override suspend fun countAllApplications(): Int {
         return countByStatus()
@@ -186,5 +173,17 @@ class CreatorApplicationRepositoryImpl : CreatorApplicationRepository {
             }
 
         return if (durations.isEmpty()) 0.0 else durations.average()
+    }
+
+    /** 신청 목록 공통 조건 */
+    private fun buildApplicationListCondition(status: CreatorApplicationStatus?, search: String?): Op<Boolean> {
+        return Op.TRUE
+            .andIfNotNull(status?.let { CreatorApplicationTable.status eq it })
+            .andIfNotNull(
+                search?.let {
+                    val searchPattern = containsLikePattern(it)
+                    (UserProfileTable.displayName ilike searchPattern) or (UserTable.username ilike searchPattern)
+                }
+            )
     }
 }

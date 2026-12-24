@@ -13,7 +13,6 @@ import org.jetbrains.exposed.v1.core.less
 import org.jetbrains.exposed.v1.jdbc.deleteWhere
 
 class MediaUploadRepositoryImpl : MediaUploadRepository {
-
     /** 업로드 기록 생성 */
     override suspend fun createUpload(
         userId: Int,
@@ -34,19 +33,6 @@ class MediaUploadRepositoryImpl : MediaUploadRepository {
             this.mimeType = mimeType
             this.declaredSize = declaredSize
             this.expiresAt = expiresAt
-        }
-    }
-
-    /** 업로드 기록 일괄 삭제 */
-    override suspend fun deleteUploads(ids: Collection<Int>): Int {
-        if (ids.isEmpty()) return 0
-        return MediaUploadTable.deleteWhere { MediaUploadTable.id inList ids }
-    }
-
-    /** 기준 시각 이전에 사용된 기록 삭제 */
-    override suspend fun deleteConsumedUploadsBefore(before: LocalDateTime): Int {
-        return MediaUploadTable.deleteWhere {
-            (status eq UploadStatus.CONSUMED) and (consumedAt less before)
         }
     }
 
@@ -78,6 +64,19 @@ class MediaUploadRepositoryImpl : MediaUploadRepository {
         MediaUploadDao.findById(id)?.apply {
             status = UploadStatus.CONSUMED
             this.consumedAt = consumedAt
+        }
+    }
+
+    /** 업로드 기록 일괄 삭제 */
+    override suspend fun deleteUploads(ids: Collection<Int>): Int {
+        if (ids.isEmpty()) return 0
+        return MediaUploadTable.deleteWhere { MediaUploadTable.id inList ids }
+    }
+
+    /** 기준 시각 이전에 사용된 기록 삭제 */
+    override suspend fun deleteConsumedUploadsBefore(before: LocalDateTime): Int {
+        return MediaUploadTable.deleteWhere {
+            (status eq UploadStatus.CONSUMED) and (consumedAt less before)
         }
     }
 }

@@ -15,6 +15,7 @@ object RealtimeFrameType {
     const val MESSAGE_DELETED = "MESSAGE_DELETED"
     const val ROOM_READ = "ROOM_READ"
     const val ROOM_ARCHIVED = "ROOM_ARCHIVED"
+    const val ROOM_MUTED = "ROOM_MUTED"
     const val ROOM_CLEARED = "ROOM_CLEARED"
     const val NOTIFICATION = "NOTIFICATION"
     const val CONNECTED = "CONNECTED"

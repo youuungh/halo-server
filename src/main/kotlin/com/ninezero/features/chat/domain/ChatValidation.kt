@@ -28,9 +28,8 @@ object ChatValidation {
     }
 
     fun validateMessageSearchQuery(query: String) {
-        when {
-            query.isBlank() || query.length < Constants.Chat.MIN_SEARCH_QUERY_LENGTH ->
-                throw InvalidSearchQueryException("검색어는 최소 ${Constants.Chat.MIN_SEARCH_QUERY_LENGTH}자 이상이어야 합니다.")
+        if (query.isBlank() || query.length < Constants.Chat.MIN_SEARCH_QUERY_LENGTH) {
+            throw InvalidSearchQueryException("검색어는 최소 ${Constants.Chat.MIN_SEARCH_QUERY_LENGTH}자 이상이어야 합니다.")
         }
     }
 }

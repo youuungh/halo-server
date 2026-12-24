@@ -110,6 +110,8 @@ object Messages {
         const val CHAT_CREATED = "채팅방이 생성되었습니다."
         const val CHAT_ARCHIVED = "채팅방을 보관했습니다."
         const val CHAT_UNARCHIVED = "채팅방 보관을 해제했습니다."
+        const val CHAT_MUTED = "채팅방 알림을 껐습니다."
+        const val CHAT_UNMUTED = "채팅방 알림을 켰습니다."
         const val CHAT_CLEARED = "대화 기록이 삭제되었습니다."
         const val MESSAGE_SENT = "메시지가 전송되었습니다."
         const val ALL_MESSAGES_READ = "모든 메시지를 읽음 처리했습니다."

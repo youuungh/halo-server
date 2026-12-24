@@ -126,7 +126,7 @@ class MonitoringService(private val registry: MeterRegistry) {
         )
     }
 
-    /** Linux는 MemAvailable(캐시 제외), 그 외는 OS 기본값 */
+    /** Linux는 MemAvailable, 그 외는 OS 기본값 */
     private fun serverMemory(): Pair<Long, Long> {
         val meminfo = File("/proc/meminfo")
         if (meminfo.canRead()) {

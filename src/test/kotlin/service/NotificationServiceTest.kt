@@ -3,6 +3,7 @@ package com.ninezero.service
 import com.ninezero.core.common.exception.NotFoundException
 import com.ninezero.core.common.util.query
 import com.ninezero.core.fcm.FcmService
+import com.ninezero.features.chat.data.ChatRepositoryImpl
 import com.ninezero.features.commerce.data.ProductRepositoryImpl
 import com.ninezero.features.notification.data.NotificationPreferenceRepositoryImpl
 import com.ninezero.features.notification.data.NotificationRepositoryImpl
@@ -106,6 +107,41 @@ class NotificationServiceTest {
     }
 
     @Test
+    fun `댓글 알림은 내용을 50자까지 담고 글이 없으면 내용을 뺀다`() {
+        runBlocking {
+            val owner = TestFixtures.createTestUser()
+            val minji = TestFixtures.createTestUser(email = "minji@test.com", username = "minji")
+            val post = TestFixtures.createTestPost(userId = owner.id.value)
+
+            suspend fun messageOf(commentId: Int, content: String) =
+                notificationSender.sendCommentNotification(owner.id.value, minji.id.value, post.id.value, commentId, content)?.message
+
+            assertEquals("minji님이 댓글을 남겼습니다: 색감이 너무 예뻐요", messageOf(1, "색감이 너무 예뻐요"))
+            assertEquals("minji님이 댓글을 남겼습니다: ${"가".repeat(50)}...", messageOf(2, "가".repeat(51)))
+            assertEquals("minji님이 댓글을 남겼습니다", messageOf(3, ""))
+        }
+    }
+
+    @Test
+    fun `잠긴 글의 답글과 언급 알림은 내용을 뺀다`() {
+        runBlocking {
+            val user = TestFixtures.createTestUser()
+            val minji = TestFixtures.createTestUser(email = "minji@test.com", username = "minji")
+            val post = TestFixtures.createTestPost(userId = minji.id.value)
+
+            val reply = notificationSender.sendReplyNotification(
+                user.id.value, minji.id.value, post.id.value, commentId = 2, parentCommentId = 1, content = "비밀", canViewContent = false
+            )
+            val mention = notificationSender.sendMentionNotification(
+                user.id.value, minji.id.value, post.id.value, commentId = 3, content = "비밀", canViewContent = false
+            )
+
+            assertEquals("minji님이 답글을 남겼습니다", reply?.message)
+            assertEquals("minji님이 댓글에서 회원님을 언급했습니다", mention?.message)
+        }
+    }
+
+    @Test
     fun `같은 주문의 두 배송 그룹 완료 알림은 따로 쌓인다`() {
         runBlocking {
             val buyer = TestFixtures.createTestUser()
@@ -174,6 +210,29 @@ class NotificationServiceTest {
             coVerify(exactly = 1) {
                 fcmService.sendBatchPush(listOf("fid-1"), any(), any(), match { it["type"] == "CHAT_MESSAGE" && it["targetId"] == "7" })
             }
+        }
+    }
+
+    @Test
+    fun `알림을 끈 채팅방은 끈 사람에게만 푸시를 보내지 않는다`() {
+        runBlocking {
+            clearMocks(fcmService, answers = false)
+            val user1 = TestFixtures.createTestUser(email = "user1@example.com", username = "user1")
+            val user2 = TestFixtures.createTestUser(email = "user2@example.com", username = "user2")
+            val chatRepository = ChatRepositoryImpl()
+            val roomId = query {
+                userRepository.registerDeviceToken(user1.id.value, "device-1", "fid-1")
+                userRepository.registerDeviceToken(user2.id.value, "device-2", "fid-2")
+                val room = chatRepository.getOrCreateChatRoom(user1.id.value, user2.id.value)
+                chatRepository.setMuted(room.id.value, user1.id.value, true)
+                room.id.value
+            }
+
+            notificationSender.sendChatMessageNotification(user1.id.value, user2.id.value, roomId, "안녕하세요")
+            notificationSender.sendChatMessageNotification(user2.id.value, user1.id.value, roomId, "안녕하세요")
+
+            coVerify(exactly = 0) { fcmService.sendBatchPush(listOf("fid-1"), any(), any(), any()) }
+            coVerify(exactly = 1) { fcmService.sendBatchPush(listOf("fid-2"), any(), any(), any()) }
         }
     }
 

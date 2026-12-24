@@ -11,6 +11,7 @@ import kotlinx.datetime.plus
 import kotlinx.datetime.toInstant
 import kotlinx.datetime.toLocalDateTime
 import kotlin.time.Clock
+import kotlin.time.Duration
 import kotlin.time.Instant
 
 object AppClock {
@@ -21,6 +22,10 @@ object AppClock {
 fun nowUtc(): LocalDateTime {
     return AppClock.clock.now().toLocalDateTime(TimeZone.UTC)
 }
+
+/** AppClock과 무관한 실제 시각 기준 */
+fun utcFromNow(offset: Duration): LocalDateTime =
+    (Clock.System.now() + offset).toLocalDateTime(TimeZone.UTC)
 
 /** 달·날짜 경계 기준 업무 시간대 */
 val BUSINESS_TIMEZONE: TimeZone by lazy {

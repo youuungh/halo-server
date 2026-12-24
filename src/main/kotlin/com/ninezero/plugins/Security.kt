@@ -7,7 +7,6 @@ import io.ktor.server.auth.jwt.*
 
 fun Application.configureSecurity() {
     authentication {
-        // JWT 인증
         jwt("jwt") {
             realm = JwtConfig.REALM
             verifier(JwtConfig.verifier)

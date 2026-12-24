@@ -8,6 +8,7 @@ import com.ninezero.features.coupon.domain.CouponService
 import com.ninezero.features.coupon.presentation.models.request.ClaimCouponRequest
 import com.ninezero.features.coupon.presentation.models.request.CouponRequest
 import com.ninezero.features.coupon.presentation.models.request.UpdateCouponRequest
+import com.ninezero.features.coupon.presentation.models.response.CouponExpireResponse
 import io.github.smiley4.ktoropenapi.delete
 import io.github.smiley4.ktoropenapi.get
 import io.github.smiley4.ktoropenapi.post
@@ -289,15 +290,8 @@ fun Route.couponRoutes() {
                 call.requireAdminId() ?: return@post
 
                 val expiredCount = couponRedemptionService.expireUserCoupons()
-                call.respond(
-                    HttpStatusCode.OK,
-                    ApiResponse.success(
-                        mapOf(
-                            "expiredCount" to expiredCount,
-                            "message" to Messages.Coupon.COUPON_EXPIRED_COUNT.format(expiredCount)
-                        )
-                    )
-                )
+                val response = CouponExpireResponse(expiredCount, Messages.Coupon.COUPON_EXPIRED_COUNT.format(expiredCount))
+                call.respond(HttpStatusCode.OK, ApiResponse.success(response))
             }
         }
     }

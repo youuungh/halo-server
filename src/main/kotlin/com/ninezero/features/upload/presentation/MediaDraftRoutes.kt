@@ -175,7 +175,7 @@ fun Route.mediaDraftRoutes() {
     }
 }
 
-/** targetType 쿼리, 없거나 모르는 값이면 400 후 null */
+/** targetType 쿼리, 없거나 모르면 400 후 null */
 private suspend fun ApplicationCall.requireDraftTargetType(): MediaDraftTargetType? {
     val targetType = getOptionalEnumParam<MediaDraftTargetType>("targetType")
     if (targetType == null) {

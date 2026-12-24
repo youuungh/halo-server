@@ -13,7 +13,6 @@ import org.jetbrains.exposed.v1.core.eq
 import org.jetbrains.exposed.v1.jdbc.*
 
 class TagRepositoryImpl : TagRepository {
-
     /** 크리에이터의 태그 생성 */
     override suspend fun createTag(
         creatorId: Int,
@@ -71,30 +70,6 @@ class TagRepositoryImpl : TagRepository {
             .toList()
     }
 
-    /** 태그 이름과 섹션 노출 여부 수정 */
-    override suspend fun updateTag(
-        tagId: Int,
-        name: String?,
-        isSectionEnabled: Boolean?
-    ): TagDao? {
-        val tag = TagDao.findById(tagId) ?: return null
-
-        name?.let { tag.name = it }  // null은 유지
-        isSectionEnabled?.let { tag.isSectionEnabled = it }
-
-        return tag
-    }
-
-    /** 태그 삭제 */
-    override suspend fun deleteTag(tagId: Int): Boolean {
-        val tag = TagDao.findById(tagId) ?: return false
-        // 사용 중 검사 뒤 호출
-        PostTagTable.deleteWhere { PostTagTable.tagId eq tagId }
-        ProductTagTable.deleteWhere { ProductTagTable.tagId eq tagId }
-        tag.delete()
-        return true
-    }
-
     /** 여러 태그의 소유자·타입 일괄 확인 */
     override suspend fun areTagsOwnedBy(tagIds: Collection<Int>, creatorId: Int, targetType: TagTargetType): Boolean {
         val distinctIds = tagIds.distinct()
@@ -143,6 +118,30 @@ class TagRepositoryImpl : TagRepository {
             .where { (ProductTagTable.tagId inList tagIds) and (ProductTable.isActive eq true) }
             .groupBy(ProductTagTable.tagId)
             .associate { it[ProductTagTable.tagId] to it[ProductTagTable.tagId.count()].toInt() }
+    }
+
+    /** 태그 이름과 섹션 노출 여부 수정 */
+    override suspend fun updateTag(
+        tagId: Int,
+        name: String?,
+        isSectionEnabled: Boolean?
+    ): TagDao? {
+        val tag = TagDao.findById(tagId) ?: return null
+
+        name?.let { tag.name = it }  // null은 유지
+        isSectionEnabled?.let { tag.isSectionEnabled = it }
+
+        return tag
+    }
+
+    /** 태그 삭제 */
+    override suspend fun deleteTag(tagId: Int): Boolean {
+        val tag = TagDao.findById(tagId) ?: return false
+        // 사용 중 검사 뒤 호출
+        PostTagTable.deleteWhere { PostTagTable.tagId eq tagId }
+        ProductTagTable.deleteWhere { ProductTagTable.tagId eq tagId }
+        tag.delete()
+        return true
     }
 
     /** 포스트 태그 전체 교체 */

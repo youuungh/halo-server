@@ -8,19 +8,6 @@ import org.jetbrains.exposed.v1.jdbc.deleteWhere
 import org.jetbrains.exposed.v1.jdbc.update
 
 class AddressRepositoryImpl : AddressRepository {
-
-    /** 배송지 전체 목록 조회 */
-    override suspend fun findAddresses(userId: Int): List<UserAddressDao> {
-        return UserAddressDao.find { UserAddressTable.userId eq userId }.toList()
-    }
-
-    /** 배송지 조회 */
-    override suspend fun findAddress(id: Int, userId: Int): UserAddressDao? {
-        return UserAddressDao.find {
-            (UserAddressTable.id eq id) and (UserAddressTable.userId eq userId)
-        }.firstOrNull()
-    }
-
     /** 배송지 생성 */
     override suspend fun createAddress(
         userId: Int,
@@ -42,6 +29,18 @@ class AddressRepositoryImpl : AddressRepository {
             this.memo = memo
             this.isDefault = isDefault  // 기존 기본 배송지는 해제 안 함
         }
+    }
+
+    /** 배송지 전체 목록 조회 */
+    override suspend fun findAddresses(userId: Int): List<UserAddressDao> {
+        return UserAddressDao.find { UserAddressTable.userId eq userId }.toList()
+    }
+
+    /** 배송지 조회 */
+    override suspend fun findAddress(id: Int, userId: Int): UserAddressDao? {
+        return UserAddressDao.find {
+            (UserAddressTable.id eq id) and (UserAddressTable.userId eq userId)
+        }.firstOrNull()
     }
 
     /** 배송지 전체 수정 */

@@ -42,7 +42,7 @@ class FollowService(
 ) {
     private val logger = logger()
 
-    // =====  팔로우·언팔로우 =====
+    // ===== 팔로우·언팔로우 =====
 
     suspend fun followUser(followerId: Int, followingId: Int): FollowResponse {
         if (followerId == followingId) {
@@ -81,7 +81,10 @@ class FollowService(
             try {
                 notificationSender.sendFollowNotification(followerId, followingId)
             } catch (e: Exception) {
-                logger.error("팔로우 알림 전송 실패: followerId=$followerId, followingId=$followingId, error=${e.message}", e)
+                logger.error(
+                    "팔로우 알림 전송 실패: followerId={}, followingId={}, error={}",
+                    followerId, followingId, e.message, e
+                )
             }
         }
 
@@ -115,7 +118,7 @@ class FollowService(
         return response
     }
 
-    // =====  팔로워·팔로잉 목록 =====
+    // ===== 팔로워·팔로잉 목록 =====
 
     suspend fun getFollowers(
         userId: Int,
@@ -229,7 +232,7 @@ class FollowService(
         }
     }
 
-    // =====  맞팔·추천 =====
+    // ===== 맞팔·추천 =====
 
     suspend fun getMutualFollow(userId1: Int, userId2: Int): MutualFollowResponse {
         return query {
@@ -242,14 +245,18 @@ class FollowService(
     suspend fun getFollowRecommendations(userId: Int, limit: Int = Constants.DEFAULT_PAGE_LIMIT): List<UserSummaryResponse> {
         val validLimit = validateCursorLimit(limit)
         return query {
-            val userFollowing = followRepository.findFollowing(userId, cursor = null, limit = Constants.Social.FOLLOW_RECOMMENDATION_SOURCE_LIMIT)
+            val userFollowing = followRepository.findFollowing(
+                userId, cursor = null, limit = Constants.Social.FOLLOW_RECOMMENDATION_SOURCE_LIMIT
+            )
             val followingIds = userFollowing.map { it.followingId }
 
             if (followingIds.isEmpty()) {
                 return@query emptyList()
             }
 
-            val theirFollowingsMap = followRepository.findFollowingIdsByUserIds(followingIds, Constants.Social.FOLLOW_RECOMMENDATION_PER_SOURCE_LIMIT)
+            val theirFollowingsMap = followRepository.findFollowingIdsByUserIds(
+                followingIds, Constants.Social.FOLLOW_RECOMMENDATION_PER_SOURCE_LIMIT
+            )
             val allTheirFollowingIds = theirFollowingsMap.values.flatten()
             val blockedUserIds = blockedUserRepository.findBlockRelatedUserIds(userId)  // 차단 관계는 추천 제외
 
@@ -281,7 +288,7 @@ class FollowService(
         }
     }
 
-    // =====  크리에이터 알림 설정 =====
+    // ===== 크리에이터 알림 설정 =====
 
     suspend fun updateNewPostNotification(
         followerId: Int,

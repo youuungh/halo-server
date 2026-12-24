@@ -15,7 +15,7 @@ class WebSocketManager {
         val session: WebSocketSession
     )
 
-    // 사용자 ID -> 연결들
+    // 사용자 ID → 연결들
     private val connections = ConcurrentHashMap<Int, MutableSet<Connection>>()
 
     fun addConnection(userId: Int, sessionId: String?, session: WebSocketSession) {
@@ -36,36 +36,9 @@ class WebSocketManager {
     /** 사용자의 전 기기로 전송 */
     suspend fun sendToUser(userId: Int, message: String): Boolean = send(userId, message) { true }
 
-    /** 요청한 기기를 뺀 사용자의 다른 기기로 전송, 세션을 모르는 연결은 포함 */
+    /** 요청 기기만 빼고 전송, 세션을 모르면 포함 */
     suspend fun sendToUserExcept(userId: Int, exceptSessionId: String?, message: String): Boolean =
         send(userId, message) { exceptSessionId == null || it.sessionId != exceptSessionId }
-
-    private suspend fun send(userId: Int, message: String, filter: (Connection) -> Boolean): Boolean {
-        val targets = connections[userId]?.filter(filter) ?: return false
-
-        val failed = mutableListOf<Connection>()
-        var success = false
-        targets.forEach { connection ->
-            try {
-                if (connection.session.isActive) {
-                    // 앱이 소켓을 안 읽어 버퍼가 차면 send가 멈춰 호출한 요청까지 붙잡음, 끊긴 소켓 정리는 ping 타임아웃 몫
-                    val sent = withTimeoutOrNull(1.seconds) { connection.session.send(Frame.Text(message)) } != null
-                    if (sent) {
-                        success = true
-                    } else {
-                        logger.warn("WebSocket 전송 시간 초과: userId={}", userId)
-                    }
-                } else {
-                    failed.add(connection)
-                }
-            } catch (e: Exception) {
-                logger.warn("WebSocket 전송 실패: userId={}, error={}", userId, e.message)
-                failed.add(connection)
-            }
-        }
-        if (failed.isNotEmpty()) connections[userId]?.removeAll(failed.toSet())
-        return success  // 한 곳이라도 성공하면 true
-    }
 
     fun isUserConnected(userId: Int): Boolean = connections[userId]?.isNotEmpty() == true
 
@@ -91,6 +64,33 @@ class WebSocketManager {
             set.remove(connection)
         }
         connections.computeIfPresent(userId) { _, s -> if (s.isEmpty()) null else s }
+    }
+
+    private suspend fun send(userId: Int, message: String, filter: (Connection) -> Boolean): Boolean {
+        val targets = connections[userId]?.filter(filter) ?: return false
+
+        val failed = mutableListOf<Connection>()
+        var success = false
+        targets.forEach { connection ->
+            try {
+                if (connection.session.isActive) {
+                    // 앱이 안 읽으면 send가 멈춰 1초만 대기, 정리는 ping 몫
+                    val sent = withTimeoutOrNull(1.seconds) { connection.session.send(Frame.Text(message)) } != null
+                    if (sent) {
+                        success = true
+                    } else {
+                        logger.warn("WebSocket 전송 시간 초과: userId={}", userId)
+                    }
+                } else {
+                    failed.add(connection)
+                }
+            } catch (e: Exception) {
+                logger.warn("WebSocket 전송 실패: userId={}, error={}", userId, e.message)
+                failed.add(connection)
+            }
+        }
+        if (failed.isNotEmpty()) connections[userId]?.removeAll(failed.toSet())
+        return success  // 한 곳이라도 성공하면 true
     }
 
     private suspend fun closeSilently(

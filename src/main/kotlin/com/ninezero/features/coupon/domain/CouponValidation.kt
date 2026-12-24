@@ -49,9 +49,8 @@ object CouponValidation {
     fun validateCouponDescription(description: String?) {
         if (description.isNullOrBlank()) return
 
-        when {
-            description.length > Constants.Coupon.MAX_DESCRIPTION_LENGTH ->
-                throw InvalidInputException("쿠폰 설명은 최대 ${Constants.Coupon.MAX_DESCRIPTION_LENGTH}자까지 입력 가능합니다.")
+        if (description.length > Constants.Coupon.MAX_DESCRIPTION_LENGTH) {
+            throw InvalidInputException("쿠폰 설명은 최대 ${Constants.Coupon.MAX_DESCRIPTION_LENGTH}자까지 입력 가능합니다.")
         }
     }
 
@@ -87,9 +86,8 @@ object CouponValidation {
 
         try {
             val value = BigDecimal(amount)
-            when {
-                value < Constants.Coupon.MIN_ORDER_AMOUNT ->
-                    throw InvalidInputException("최소 주문 금액은 ${Constants.Coupon.MIN_ORDER_AMOUNT}원 이상이어야 합니다.")
+            if (value < Constants.Coupon.MIN_ORDER_AMOUNT) {
+                throw InvalidInputException("최소 주문 금액은 ${Constants.Coupon.MIN_ORDER_AMOUNT}원 이상이어야 합니다.")
             }
         } catch (_: NumberFormatException) {
             throw InvalidInputException("올바른 금액 형식이 아닙니다.")
@@ -153,9 +151,8 @@ object CouponValidation {
     }
 
     fun validateDateRange(startDate: LocalDateTime, endDate: LocalDateTime) {
-        when {
-            startDate >= endDate ->
-                throw InvalidInputException("종료일은 시작일보다 이후여야 합니다.")
+        if (startDate >= endDate) {
+            throw InvalidInputException("종료일은 시작일보다 이후여야 합니다.")
         }
     }
 }

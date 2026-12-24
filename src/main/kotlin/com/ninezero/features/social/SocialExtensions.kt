@@ -11,6 +11,7 @@ import com.ninezero.core.common.util.decodeJsonToList
 import com.ninezero.core.database.entities.base.BaseIntEntity
 import com.ninezero.core.database.entities.social.*
 import com.ninezero.features.social.presentation.models.response.*
+import com.ninezero.features.user.data.UserRepository
 import com.ninezero.features.user.presentation.models.response.UserPreviewResponse
 import com.ninezero.features.user.presentation.models.response.UserSummaryResponse
 import org.jetbrains.exposed.v1.core.SortOrder
@@ -133,14 +134,17 @@ fun CommentDao.toCommentResponse(
     hasMoreReplies: Boolean = false,
     moreReplyCount: Int = 0,
     replyPreviewUsers: List<UserPreviewResponse> = emptyList(),
-    mediaItems: List<MediaItemResponse>? = null
+    mediaItems: List<MediaItemResponse>? = null,
+    mentionIds: Map<String, Int> = emptyMap()
 ): CommentResponse {
     val isPlaceholder = isDeleted && !(isBlinded && userId == currentUserId)
+    val visibleContent = if (isBlocked || isPlaceholder) "" else this.content
     return CommentResponse(
         id = this.id.value,
         postId = postId,
         author = author,
-        content = if (isBlocked || isPlaceholder) "" else this.content,
+        content = visibleContent,
+        mentions = mentionsIn(visibleContent, mentionIds),
         mediaItems = if (isBlocked || isPlaceholder) emptyList() else (mediaItems ?: emptyList()),
         parentCommentId = parentCommentId,
         likeCount = likeCount,
@@ -221,7 +225,7 @@ fun createFeedResponse(
 
 private val HASHTAG_REGEX = "#[\\w가-힣]+".toRegex()
 private val HASHTAG_BODY_REGEX = "[\\w가-힣]+".toRegex()
-private val MENTION_REGEX = "@([\\w가-힣]{2,50})".toRegex()
+private val MENTION_REGEX = "(?<![A-Za-z0-9_])@([A-Za-z0-9_]+)".toRegex()  // 뒤에 붙은 한글 조사는 제외
 
 fun extractHashtags(content: String): List<String> {
     return HASHTAG_REGEX.findAll(content)
@@ -237,13 +241,24 @@ fun isValidHashtag(hashtag: String): Boolean {
             hashtag.matches(HASHTAG_BODY_REGEX)
 }
 
-/** @username 멘션 추출 */
+/** @username 언급 추출 */
 fun extractMentions(content: String): List<String> {
     return MENTION_REGEX.findAll(content)
         .map { it.groupValues[1].lowercase() }  // @ 제거, username 저장 형태인 소문자로
         .distinct()
         .toList()
 }
+
+/** 내용에서 부른 사용자의 username별 id */
+suspend fun UserRepository.findMentionIds(contents: Collection<String>): Map<String, Int> =
+    findUsersByUsernames(contents.flatMap(::extractMentions).distinct())
+        .filter { it.isActive }
+        .associate { it.username to it.id.value }
+
+fun mentionsIn(content: String, mentionIds: Map<String, Int>): List<MentionResponse> =
+    extractMentions(content).mapNotNull { username ->
+        mentionIds[username]?.let { MentionResponse(it, username) }
+    }
 
 /** 커뮤니티 목록까지 포함한 포스트 캐시 무효화 */
 suspend fun CacheService.invalidatePostCaches(postId: Int, userId: Int, communityCreatorId: Int?) {

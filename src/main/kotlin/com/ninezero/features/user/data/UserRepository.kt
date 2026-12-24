@@ -77,7 +77,13 @@ interface UserRepository {
     suspend fun clearPasswordResetToken(userId: Int): Boolean
 
     // 비밀번호 재설정 코드
-    suspend fun savePasswordResetCode(userId: Int, codeHash: String, expiry: LocalDateTime, sentCount: Int, lastSentAt: LocalDateTime): Boolean
+    suspend fun savePasswordResetCode(
+        userId: Int,
+        codeHash: String,
+        expiry: LocalDateTime,
+        sentCount: Int,
+        lastSentAt: LocalDateTime
+    ): Boolean
     suspend fun restorePasswordResetCodeSend(userId: Int, sentCount: Int, lastSentAt: LocalDateTime?): Boolean
     suspend fun incrementPasswordResetCodeAttempts(userId: Int): Boolean
     suspend fun clearPasswordResetCode(userId: Int): Boolean

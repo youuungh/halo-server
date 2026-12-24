@@ -7,6 +7,7 @@ import com.ninezero.core.common.exception.ValidationException
 import com.ninezero.core.common.util.containsLikePattern
 import com.ninezero.core.common.util.ilike
 import com.ninezero.core.common.util.nowUtc
+import com.ninezero.core.common.util.searchRank
 import com.ninezero.core.common.util.toOffset
 import com.ninezero.core.database.entities.social.FollowTable
 import com.ninezero.core.database.entities.social.PostTable
@@ -23,30 +24,6 @@ import org.jetbrains.exposed.v1.dao.with
 import org.jetbrains.exposed.v1.jdbc.*
 
 class UserRepositoryImpl : UserRepository {
-
-    /** 사용자 목록 공통 조건 */
-    private fun buildUserListCondition(
-        role: UserRole?,
-        search: String?,
-        excludeUserIds: Set<Int>
-    ): Op<Boolean> {
-        var condition: Op<Boolean> = UserTable.isActive eq true
-
-        role?.let {
-            condition = condition and (UserTable.role eq it)
-        }
-
-        search?.let {
-            condition = condition and (UserTable.username ilike containsLikePattern(it))
-        }
-
-        if (excludeUserIds.isNotEmpty()) {
-            condition = condition and (UserTable.id notInList excludeUserIds)
-        }
-
-        return condition
-    }
-
     /** 사용자 생성 */
     override suspend fun createUser(
         email: String,
@@ -64,7 +41,7 @@ class UserRepositoryImpl : UserRepository {
 
     /** 사용자 조회 */
     override suspend fun findUserById(id: Int): UserDao? {
-        return UserDao.findById(id)  // 탈퇴 유저도 반환
+        return UserDao.findById(id)  // 탈퇴 사용자도 반환
     }
 
     /** email로 사용자 조회 */
@@ -94,11 +71,9 @@ class UserRepositoryImpl : UserRepository {
         sortOrder: String?,
         excludeUserIds: Set<Int>
     ): List<UserWithStats> {
-        val condition = buildUserListCondition(role, search, excludeUserIds)
-
         val order = if (sortOrder.equals("asc", ignoreCase = true)) SortOrder.ASC else SortOrder.DESC
 
-        // 세 카운트를 한 쿼리에 조인하면 유저마다 팔로워×팔로잉×글 행이 생겨 페이지를 먼저 뽑음
+        // 조인하면 행이 곱으로 늘어 페이지를 먼저 뽑음
         val sortColumn = when (sortBy?.lowercase()) {
             "followercount" -> activeCountSubquery(FollowTable.followingId, FollowTable.isActive)
             "followingcount" -> activeCountSubquery(FollowTable.followerId, FollowTable.isActive)
@@ -108,49 +83,20 @@ class UserRepositoryImpl : UserRepository {
             else -> UserTable.createdAt
         }
 
-        val users = UserTable.selectAll()
-            .where { condition }
-            .orderBy(sortColumn to order, UserTable.id to SortOrder.DESC)
-            .limit(limit)
-            .offset(page.toOffset(limit))
-            .map { UserDao.wrapRow(it) }
-            .with(UserDao::profile)
-        if (users.isEmpty()) return emptyList()
-
-        val userIds = users.map { it.id.value }
-        val followerCounts = countActiveByUser(FollowTable.followingId, FollowTable.isActive, userIds)
-        val followingCounts = countActiveByUser(FollowTable.followerId, FollowTable.isActive, userIds)
-        val postCounts = countActiveByUser(PostTable.userId, PostTable.isActive, userIds)
-
-        return users.map { user ->
-            UserWithStats(
-                user = user,
-                followerCount = followerCounts[user.id.value] ?: 0,
-                followingCount = followingCounts[user.id.value] ?: 0,
-                postCount = postCounts[user.id.value] ?: 0
-            )
-        }
-    }
-
-    /** 정렬용 유저별 활성 행 수 */
-    private fun activeCountSubquery(userColumn: Column<Int>, activeColumn: Column<Boolean>): Expression<Long?> =
-        wrapAsExpression(
-            userColumn.table.select(userColumn.count())
-                .where { EqOp(userColumn, UserTable.id) and (activeColumn eq true) }
+        return findUsersWithStats(
+            buildUserListCondition(role, search, excludeUserIds), page, limit,
+            sortColumn to order, UserTable.id to SortOrder.DESC
         )
-
-    /** 페이지 유저별 활성 행 수, 0인 유저는 키 없음 */
-    private fun countActiveByUser(userColumn: Column<Int>, activeColumn: Column<Boolean>, userIds: Collection<Int>): Map<Int, Int> {
-        val count = userColumn.count()
-        return userColumn.table.select(userColumn, count)
-            .where { (userColumn inList userIds) and (activeColumn eq true) }
-            .groupBy(userColumn)
-            .associate { it[userColumn] to it[count].toInt() }
     }
 
     /** 사용자 검색 */
     override suspend fun searchUsersByUsername(query: String, page: Int, limit: Int, excludeUserIds: Set<Int>): List<UserWithStats> {
-        return findAllUsers(page, limit, role = null, search = query, excludeUserIds = excludeUserIds)
+        return findUsersWithStats(
+            buildUserListCondition(role = null, search = query, excludeUserIds), page, limit,
+            searchRank(query) { UserTable.username ilike it } to SortOrder.ASC,
+            UserTable.createdAt to SortOrder.DESC,
+            UserTable.id to SortOrder.DESC
+        )
     }
 
     /** email 사용자 존재 여부 확인 */
@@ -338,7 +284,7 @@ class UserRepositoryImpl : UserRepository {
         return DeviceTokenTable.deleteWhere { DeviceTokenTable.fid inList fids.distinct() }
     }
 
-    /** 유저의 모든 기기 FID 목록 */
+    /** 사용자의 모든 기기 FID 목록 */
     override suspend fun findDeviceFidsForUser(userId: Int): List<String> {
         return DeviceTokenTable
             .select(DeviceTokenTable.fid)
@@ -346,7 +292,7 @@ class UserRepositoryImpl : UserRepository {
             .map { it[DeviceTokenTable.fid] }
     }
 
-    /** 여러 유저의 기기 FID 목록 */
+    /** 여러 사용자의 기기 FID 목록 */
     override suspend fun findDeviceFidsForUsers(userIds: Collection<Int>): List<String> {
         if (userIds.isEmpty()) return emptyList()
 
@@ -356,7 +302,7 @@ class UserRepositoryImpl : UserRepository {
             .map { it[DeviceTokenTable.fid] }
     }
 
-    /** 유저 기기 토큰 전부 삭제 */
+    /** 사용자 기기 토큰 전부 삭제 */
     override suspend fun deleteAllDeviceTokensForUser(userId: Int): Int {
         return DeviceTokenTable.deleteWhere { DeviceTokenTable.userId eq userId }
     }
@@ -447,5 +393,75 @@ class UserRepositoryImpl : UserRepository {
             newUsersThisMonth = result[newThisMonth] ?: 0,
             activeUsers = activeUsers.toInt()
         )
+    }
+
+    /** 사용자 목록 공통 조건 */
+    private fun buildUserListCondition(
+        role: UserRole?,
+        search: String?,
+        excludeUserIds: Set<Int>
+    ): Op<Boolean> {
+        var condition: Op<Boolean> = UserTable.isActive eq true
+
+        role?.let {
+            condition = condition and (UserTable.role eq it)
+        }
+
+        search?.let {
+            condition = condition and (UserTable.username ilike containsLikePattern(it))
+        }
+
+        if (excludeUserIds.isNotEmpty()) {
+            condition = condition and (UserTable.id notInList excludeUserIds)
+        }
+
+        return condition
+    }
+
+    /** 조건에 맞는 사용자와 활동 수 */
+    private fun findUsersWithStats(
+        condition: Op<Boolean>,
+        page: Int,
+        limit: Int,
+        vararg order: Pair<Expression<*>, SortOrder>
+    ): List<UserWithStats> {
+        val users = UserTable.selectAll()
+            .where { condition }
+            .orderBy(*order)
+            .limit(limit)
+            .offset(page.toOffset(limit))
+            .map { UserDao.wrapRow(it) }
+            .with(UserDao::profile)
+        if (users.isEmpty()) return emptyList()
+
+        val userIds = users.map { it.id.value }
+        val followerCounts = countActiveByUser(FollowTable.followingId, FollowTable.isActive, userIds)
+        val followingCounts = countActiveByUser(FollowTable.followerId, FollowTable.isActive, userIds)
+        val postCounts = countActiveByUser(PostTable.userId, PostTable.isActive, userIds)
+
+        return users.map { user ->
+            UserWithStats(
+                user = user,
+                followerCount = followerCounts[user.id.value] ?: 0,
+                followingCount = followingCounts[user.id.value] ?: 0,
+                postCount = postCounts[user.id.value] ?: 0
+            )
+        }
+    }
+
+    /** 정렬용 사용자별 활성 행 수 */
+    private fun activeCountSubquery(userColumn: Column<Int>, activeColumn: Column<Boolean>): Expression<Long?> =
+        wrapAsExpression(
+            userColumn.table.select(userColumn.count())
+                .where { EqOp(userColumn, UserTable.id) and (activeColumn eq true) }
+        )
+
+    /** 페이지 사용자별 활성 행 수, 0인 사용자는 키 없음 */
+    private fun countActiveByUser(userColumn: Column<Int>, activeColumn: Column<Boolean>, userIds: Collection<Int>): Map<Int, Int> {
+        val count = userColumn.count()
+        return userColumn.table.select(userColumn, count)
+            .where { (userColumn inList userIds) and (activeColumn eq true) }
+            .groupBy(userColumn)
+            .associate { it[userColumn] to it[count].toInt() }
     }
 }

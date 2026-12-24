@@ -8,9 +8,8 @@ import com.ninezero.core.common.exception.InvalidPriceException
 /** 멤버십 플랜 입력 검증 */
 object SubscriptionValidation {
     fun validatePrice(price: String, fieldName: String = "가격") {
-        when {
-            price.isBlank() ->
-                throw InvalidPriceException("${fieldName}은 필수입니다.")
+        if (price.isBlank()) {
+            throw InvalidPriceException("${fieldName}은 필수입니다.")
         }
     }
 
@@ -42,9 +41,8 @@ object SubscriptionValidation {
     }
 
     fun validatePlanId(planId: Int) {
-        when {
-            planId <= 0 ->
-                throw InvalidInputException(Errors.Common.INVALID_ID)
+        if (planId <= 0) {
+            throw InvalidInputException(Errors.Common.INVALID_ID)
         }
     }
 }

@@ -1,5 +1,6 @@
 package com.ninezero.features.commerce.domain
 
+import com.ninezero.core.common.config.Carrier
 import com.ninezero.core.common.config.Constants
 import com.ninezero.core.common.exception.Errors
 import com.ninezero.core.common.exception.InsufficientStockException
@@ -35,39 +36,34 @@ object CommerceValidation {
     }
 
     fun validatePositivePrice(price: BigDecimal, fieldName: String = "가격") {
-        when {
-            price <= BigDecimal.ZERO ->
-                throw InvalidPriceException("${fieldName}은 0보다 커야 합니다.")
+        if (price <= BigDecimal.ZERO) {
+            throw InvalidPriceException("${fieldName}은 0보다 커야 합니다.")
         }
     }
 
     fun validateOriginalPrice(originalPrice: BigDecimal?, price: BigDecimal) {
         if (originalPrice == null) return
 
-        when {
-            originalPrice < price ->
-                throw InvalidPriceException("정가는 판매가보다 작을 수 없습니다.")
+        if (originalPrice < price) {
+            throw InvalidPriceException("정가는 판매가보다 작을 수 없습니다.")
         }
     }
 
     fun validateMaxPrice(price: BigDecimal) {
-        when {
-            price > Constants.Commerce.MAX_PRODUCT_PRICE ->
-                throw InvalidPriceException("가격은 최대 ${Constants.Commerce.MAX_PRODUCT_PRICE}원까지 설정 가능합니다.")
+        if (price > Constants.Commerce.MAX_PRODUCT_PRICE) {
+            throw InvalidPriceException("가격은 최대 ${Constants.Commerce.MAX_PRODUCT_PRICE}원까지 설정 가능합니다.")
         }
     }
 
     fun validateStock(stock: Int) {
-        when {
-            stock < 0 ->
-                throw InvalidStockException("재고는 0 이상이어야 합니다.")
+        if (stock < 0) {
+            throw InvalidStockException("재고는 0 이상이어야 합니다.")
         }
     }
 
     fun validateStockAvailability(stock: Int, requestedQuantity: Int) {
-        when {
-            stock < requestedQuantity ->
-                throw InsufficientStockException("재고가 부족합니다. (현재 재고: ${stock}개)")
+        if (stock < requestedQuantity) {
+            throw InsufficientStockException("재고가 부족합니다. (현재 재고: ${stock}개)")
         }
     }
 
@@ -80,9 +76,8 @@ object CommerceValidation {
     fun validateProductTags(tags: List<String>?) {
         if (tags == null) return
 
-        when {
-            tags.size > Constants.Commerce.MAX_PRODUCT_TAGS ->
-                throw InvalidInputException("상품 태그는 최대 ${Constants.Commerce.MAX_PRODUCT_TAGS}개까지 등록 가능합니다.")
+        if (tags.size > Constants.Commerce.MAX_PRODUCT_TAGS) {
+            throw InvalidInputException("상품 태그는 최대 ${Constants.Commerce.MAX_PRODUCT_TAGS}개까지 등록 가능합니다.")
         }
     }
 
@@ -125,31 +120,23 @@ object CommerceValidation {
     }
 
     fun validateCarrier(carrier: String) {
-        val validCarriers = listOf(
-            Constants.Commerce.CARRIER_CJ,
-            Constants.Commerce.CARRIER_EPOST,
-            Constants.Commerce.CARRIER_HANJIN,
-            Constants.Commerce.CARRIER_LOTTE,
-            Constants.Commerce.CARRIER_LOGEN
-        )
-
-        if (carrier !in validCarriers) {
+        if (Carrier.find(carrier) == null) {
             throw InvalidInputException(Errors.Commerce.Order.Shipping.INVALID_CARRIER)
         }
     }
 
-    /** 하이픈·공백을 뺀 송장번호 저장 형태 */
+    /** 하이픈·공백을 뺀 운송장번호 저장 형태 */
     fun normalizeTrackingNumber(trackingNumber: String): String =
         trackingNumber.filterNot { it == '-' || it.isWhitespace() }
 
     fun validateTrackingNumber(trackingNumber: String) {
         when {
             trackingNumber.length < Constants.Commerce.TRACKING_NUMBER_MIN_LENGTH ->
-                throw InvalidInputException("송장번호는 최소 ${Constants.Commerce.TRACKING_NUMBER_MIN_LENGTH}자 이상이어야 합니다.")
+                throw InvalidInputException("운송장번호는 최소 ${Constants.Commerce.TRACKING_NUMBER_MIN_LENGTH}자 이상이어야 합니다.")
             trackingNumber.length > Constants.Commerce.TRACKING_NUMBER_MAX_LENGTH ->
-                throw InvalidInputException("송장번호는 최대 ${Constants.Commerce.TRACKING_NUMBER_MAX_LENGTH}자까지 입력 가능합니다.")
+                throw InvalidInputException("운송장번호는 최대 ${Constants.Commerce.TRACKING_NUMBER_MAX_LENGTH}자까지 입력 가능합니다.")
             !TRACKING_NUMBER_REGEX.matches(trackingNumber) ->
-                throw InvalidInputException("송장번호는 숫자만 입력할 수 있습니다.")
+                throw InvalidInputException("운송장번호는 숫자만 입력할 수 있습니다.")
         }
     }
 

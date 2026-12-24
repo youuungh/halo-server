@@ -22,20 +22,6 @@ import org.jetbrains.exposed.v1.dao.with
 import org.jetbrains.exposed.v1.jdbc.update
 
 class WishlistRepositoryImpl : WishlistRepository {
-
-    /** 위시 삭제 */
-    override suspend fun deleteWishlist(userId: Int, productId: Int): Boolean {
-        val wishlist = WishlistDao.find {
-            (WishlistTable.userId eq userId) and
-                    (WishlistTable.productId eq productId) and
-                    (WishlistTable.isActive eq true)
-        }.firstOrNull() ?: return false
-
-        wishlist.isActive = false
-        decrementLikeCount(productId)
-        return true
-    }
-
     /** 위시 토글 */
     override suspend fun toggleWishlist(
         userId: Int,
@@ -83,21 +69,7 @@ class WishlistRepositoryImpl : WishlistRepository {
         )
     }
 
-    /** 탈퇴 정리용 위시 비활성화 */
-    override suspend fun deactivateAllByUser(userId: Int): Int {
-        val rows = WishlistDao.find {
-            (WishlistTable.userId eq userId) and (WishlistTable.isActive eq true)
-        }.toList()
-
-        rows.forEach { row ->
-            decrementLikeCount(row.productId)
-            row.isActive = false
-        }
-
-        return rows.size
-    }
-
-    /** 유저·상품의 위시 존재 여부 */
+    /** 사용자·상품의 위시 존재 여부 */
     override suspend fun isInWishlist(userId: Int, productId: Int): Boolean {
         return !WishlistDao.find {
             (WishlistTable.userId eq userId) and
@@ -106,7 +78,7 @@ class WishlistRepositoryImpl : WishlistRepository {
         }.empty()
     }
 
-    /** 유저 위시 목록 조회 */
+    /** 사용자 위시 목록 조회 */
     override suspend fun findWishlistWithProducts(
         userId: Int,
         cursor: PageCursor?,
@@ -132,6 +104,33 @@ class WishlistRepositoryImpl : WishlistRepository {
             val creator = creators[product.creatorId] ?: return@mapNotNull null
             WishlistRow(wishlist, product, creator)
         }
+    }
+
+    /** 위시 삭제 */
+    override suspend fun deleteWishlist(userId: Int, productId: Int): Boolean {
+        val wishlist = WishlistDao.find {
+            (WishlistTable.userId eq userId) and
+                    (WishlistTable.productId eq productId) and
+                    (WishlistTable.isActive eq true)
+        }.firstOrNull() ?: return false
+
+        wishlist.isActive = false
+        decrementLikeCount(productId)
+        return true
+    }
+
+    /** 탈퇴 정리용 위시 비활성화 */
+    override suspend fun deactivateAllByUser(userId: Int): Int {
+        val rows = WishlistDao.find {
+            (WishlistTable.userId eq userId) and (WishlistTable.isActive eq true)
+        }.toList()
+
+        rows.forEach { row ->
+            decrementLikeCount(row.productId)
+            row.isActive = false
+        }
+
+        return rows.size
     }
 
     /** 찜 수 +1 */

@@ -19,13 +19,6 @@ import org.jetbrains.exposed.v1.jdbc.deleteWhere
 import org.jetbrains.exposed.v1.jdbc.update
 
 class UserCouponRepositoryImpl : UserCouponRepository {
-
-    // 발급 중지된 쿠폰도 받은 쿠폰은 만료일까지 사용
-    private fun availableCondition(userId: Int, now: LocalDateTime): Op<Boolean> =
-        (UserCouponTable.userId eq userId) and
-                (UserCouponTable.status eq UserCouponStatus.AVAILABLE) and
-                (UserCouponTable.expiresAt greaterEq now)
-
     /** 사용자 쿠폰 발급 */
     override suspend fun create(
         userId: Int,
@@ -38,55 +31,6 @@ class UserCouponRepositoryImpl : UserCouponRepository {
             this.claimedAt = nowUtc()
             this.expiresAt = expiresAt
         }
-    }
-
-    /** 사용자 쿠폰 USED 처리 */
-    override suspend fun markAsUsed(userCouponId: Int, orderId: Int): Boolean {
-        val userCoupon = UserCouponDao.findById(userCouponId) ?: return false
-        userCoupon.status = UserCouponStatus.USED
-        userCoupon.usedAt = nowUtc()
-        userCoupon.orderId = orderId
-        return true
-    }
-
-    /** 사용자 쿠폰 useCount +1 */
-    override suspend fun incrementUseCount(userCouponId: Int): Boolean {
-        val userCoupon = UserCouponDao.findById(userCouponId) ?: return false
-        userCoupon.useCount += 1
-        return true
-    }
-
-    /** 환불 시 useCount -1 */
-    override suspend fun refund(userCouponId: Int, maxUseCount: Int): Boolean {
-        val userCoupon = UserCouponDao.findById(userCouponId) ?: return false
-
-        if (userCoupon.useCount > 0) {
-            userCoupon.useCount -= 1
-        }
-
-        if (userCoupon.useCount < maxUseCount && userCoupon.expiresAt >= nowUtc()) {
-            userCoupon.status = UserCouponStatus.AVAILABLE  // 남은 횟수가 생기고 미만료면 복구
-            userCoupon.usedAt = null
-            userCoupon.orderId = null
-        }
-
-        return true
-    }
-
-    /** 만료된 AVAILABLE 쿠폰 EXPIRED 처리 */
-    override suspend fun expireUserCoupons(now: LocalDateTime): Int {
-        return UserCouponTable.update({
-            (UserCouponTable.status eq UserCouponStatus.AVAILABLE) and
-                    (UserCouponTable.expiresAt less now)
-        }) {
-            it[status] = UserCouponStatus.EXPIRED
-            it[updatedAt] = now
-        }
-    }
-
-    /** 탈퇴 정리용 보유 쿠폰 삭제 */
-    override suspend fun deleteAllByUser(userId: Int): Int {
-        return UserCouponTable.deleteWhere { this.userId eq userId }  // 주문의 쿠폰 스냅샷은 보존
     }
 
     /** 사용자의 특정 쿠폰 조회 */
@@ -161,4 +105,59 @@ class UserCouponRepositoryImpl : UserCouponRepository {
             (UserCouponTable.userId eq userId) and (UserCouponTable.status eq status)
         }.count()
     }
+
+    /** 사용자 쿠폰 USED 처리 */
+    override suspend fun markAsUsed(userCouponId: Int, orderId: Int): Boolean {
+        val userCoupon = UserCouponDao.findById(userCouponId) ?: return false
+        userCoupon.status = UserCouponStatus.USED
+        userCoupon.usedAt = nowUtc()
+        userCoupon.orderId = orderId
+        return true
+    }
+
+    /** 사용자 쿠폰 useCount +1 */
+    override suspend fun incrementUseCount(userCouponId: Int): Boolean {
+        val userCoupon = UserCouponDao.findById(userCouponId) ?: return false
+        userCoupon.useCount += 1
+        return true
+    }
+
+    /** 환불 시 useCount -1 */
+    override suspend fun refund(userCouponId: Int, maxUseCount: Int): Boolean {
+        val userCoupon = UserCouponDao.findById(userCouponId) ?: return false
+
+        if (userCoupon.useCount > 0) {
+            userCoupon.useCount -= 1
+        }
+
+        if (userCoupon.useCount < maxUseCount && userCoupon.expiresAt >= nowUtc()) {
+            userCoupon.status = UserCouponStatus.AVAILABLE  // 남은 횟수가 생기고 미만료면 복구
+            userCoupon.usedAt = null
+            userCoupon.orderId = null
+        }
+
+        return true
+    }
+
+    /** 만료된 AVAILABLE 쿠폰 EXPIRED 처리 */
+    override suspend fun expireUserCoupons(now: LocalDateTime): Int {
+        return UserCouponTable.update({
+            (UserCouponTable.status eq UserCouponStatus.AVAILABLE) and
+                    (UserCouponTable.expiresAt less now)
+        }) {
+            it[status] = UserCouponStatus.EXPIRED
+            it[updatedAt] = now
+        }
+    }
+
+    /** 탈퇴 정리용 보유 쿠폰 삭제 */
+    override suspend fun deleteAllByUser(userId: Int): Int {
+        return UserCouponTable.deleteWhere { this.userId eq userId }  // 주문의 쿠폰 스냅샷은 보존
+    }
+
+    // 발급 중지된 쿠폰도 받은 쿠폰은 만료일까지 사용
+    private fun availableCondition(userId: Int, now: LocalDateTime): Op<Boolean> =
+        (UserCouponTable.userId eq userId) and
+                (UserCouponTable.status eq UserCouponStatus.AVAILABLE) and
+                (UserCouponTable.expiresAt greaterEq now)
 }

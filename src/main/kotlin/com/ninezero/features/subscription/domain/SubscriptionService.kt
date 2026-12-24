@@ -64,11 +64,11 @@ class SubscriptionService(
 ) {
     private val logger = logger()
 
-    // =====  구독·업그레이드 =====
+    // ===== 구독·업그레이드 =====
 
     suspend fun subscribe(userId: Int, request: SubscribeRequest): SubscriptionResponse {
         val created = query {
-            // 유저 잠금으로 동시 신청 차단
+            // 사용자 잠금으로 동시 신청 차단
             val user = UserDao.find { UserTable.id eq userId }.forUpdate().singleOrNull()
                 ?: throw UserNotFoundException(userId)
 
@@ -82,7 +82,7 @@ class SubscriptionService(
             // 크리에이터 해제된 대상 구독 차단
             val planCreator = userRepository.findUserById(plan.creatorId)
                 ?: throw UserNotFoundException(plan.creatorId)
-            if (planCreator.role != UserRole.CREATOR && planCreator.role != UserRole.ADMIN) {
+            if (!planCreator.role.isCreatorOrAdmin) {
                 throw ValidationException(Errors.Subscription.PLAN_NOT_ACTIVE)
             }
 
@@ -132,7 +132,7 @@ class SubscriptionService(
             throw e
         }
 
-        // 구독 반영을 위한 유저 viewer별 캐시 무효화
+        // 구독 반영을 위한 사용자 viewer별 캐시 무효화
         cacheService.deletePattern(CacheKeys.Patterns.userScoped(userId))
 
         val response = query {
@@ -156,7 +156,7 @@ class SubscriptionService(
                     planName = created.planName
                 )
             } catch (e: Exception) {
-                logger.error("구독 알림 전송 실패: subscriptionId=$subscriptionId, error=${e.message}", e)
+                logger.error("구독 알림 전송 실패: subscriptionId={}, error={}", subscriptionId, e.message, e)
             }
         }
 
@@ -212,7 +212,7 @@ class SubscriptionService(
         }
     }
 
-    // =====  구독 조회 =====
+    // ===== 구독 조회 =====
 
     suspend fun getMySubscriptions(
         userId: Int,
@@ -269,7 +269,7 @@ class SubscriptionService(
             val creator = userRepository.findUserById(creatorId)
                 ?: throw UserNotFoundException(creatorId)
 
-            if (creator.role != UserRole.CREATOR && creator.role != UserRole.ADMIN) {
+            if (!creator.role.isCreatorOrAdmin) {
                 throw CreatorOnlyException()
             }
 
@@ -351,7 +351,7 @@ class SubscriptionService(
                     expiresOn = notice.expiresOn
                 )
             } catch (e: Exception) {
-                logger.error("구독 취소 알림 전송 실패: subscriptionId=$subscriptionId, error=${e.message}", e)
+                logger.error("구독 취소 알림 전송 실패: subscriptionId={}, error={}", subscriptionId, e.message, e)
             }
         }
 
@@ -413,7 +413,7 @@ class SubscriptionService(
                 logger.debug("구독 만료 처리 완료: subscriptionId={}", subscription.id.value)
             } catch (e: Exception) {
                 failCount++
-                logger.error("구독 만료 처리 실패: subscriptionId=${subscription.id.value}, error=${e.message}", e)
+                logger.error("구독 만료 처리 실패: subscriptionId={}, error={}", subscription.id.value, e.message, e)
             }
         }
 
@@ -468,7 +468,8 @@ class SubscriptionService(
 
                         notifySubscriber(subscription) { creatorUsername, planName ->
                             notificationSender.sendSubscriptionRenewalFailedNotification(
-                                subscription.userId, subscription.id.value, creatorUsername, planName, subscription.expiresAt.toBusinessDate()
+                                subscription.userId, subscription.id.value, creatorUsername, planName,
+                                subscription.expiresAt.toBusinessDate()
                             )
                         }
 
@@ -478,14 +479,14 @@ class SubscriptionService(
                 }
             } catch (e: Exception) {
                 failCount++
-                logger.error("구독 자동 갱신 처리 실패: subscriptionId=${subscription.id.value}, error=${e.message}", e)
+                logger.error("구독 자동 갱신 처리 실패: subscriptionId={}, error={}", subscription.id.value, e.message, e)
             }
         }
 
         return SubscriptionBatchResult(successCount, failCount, unknownCount)
     }
 
-    // =====  접근 판정 =====
+    // ===== 접근 판정 =====
 
     suspend fun getMyTierForCreator(
         userId: Int,
@@ -530,7 +531,7 @@ class SubscriptionService(
         }
         ?: throw SubscriptionNotFoundException(subscriptionId)
 
-    /** 구독자 알림에 필요한 크리에이터·플랜 이름 조회, 발송은 트랜잭션 밖 */
+    /** 구독자 알림용 이름 조회, 발송은 트랜잭션 밖 */
     private suspend fun notifySubscriber(
         subscription: SubscriptionDao,
         send: suspend (creatorUsername: String, planName: String) -> Unit

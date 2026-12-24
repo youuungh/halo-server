@@ -27,7 +27,7 @@ class PaymentRepositoryImpl : PaymentRepository {
             this.orderId = orderId
             this.provider = provider
             this.amount = amount
-            this.status = PaymentStatus.PENDING  // 초기 상태
+            this.status = PaymentStatus.PENDING
             this.transactionId = transactionId
         }
     }
@@ -160,7 +160,7 @@ class PaymentRepositoryImpl : PaymentRepository {
             this.subscriptionId = subscriptionId  // orderId 없이 구독으로 연결
             this.provider = provider
             this.amount = amount
-            this.status = PaymentStatus.PENDING  // 초기 상태
+            this.status = PaymentStatus.PENDING
             this.isRenewal = isRenewal
             this.transactionId = transactionId
         }

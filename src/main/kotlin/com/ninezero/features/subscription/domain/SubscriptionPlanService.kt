@@ -5,7 +5,6 @@ import com.ninezero.core.cache.CacheService
 import com.ninezero.core.common.config.Constants
 import com.ninezero.core.common.config.Messages
 import com.ninezero.core.common.config.SubscriptionPlanTier
-import com.ninezero.core.common.config.UserRole
 import com.ninezero.core.common.exception.ConflictException
 import com.ninezero.core.common.exception.CreatorOnlyException
 import com.ninezero.core.common.exception.Errors
@@ -69,7 +68,7 @@ class SubscriptionPlanService(
             val creator = userRepository.findUserById(creatorId)
                 ?: throw UserNotFoundException(creatorId)
 
-            if (creator.role != UserRole.CREATOR && creator.role != UserRole.ADMIN) {
+            if (!creator.role.isCreatorOrAdmin) {
                 throw CreatorOnlyException()
             }
 
@@ -139,7 +138,7 @@ class SubscriptionPlanService(
             val creator = userRepository.findUserById(creatorId)
                 ?: throw UserNotFoundException(creatorId)
 
-            if (creator.role != UserRole.CREATOR && creator.role != UserRole.ADMIN) {
+            if (!creator.role.isCreatorOrAdmin) {
                 throw CreatorOnlyException()
             }
 
@@ -195,7 +194,7 @@ class SubscriptionPlanService(
 
             val creator = userRepository.findUserById(creatorId)
                 ?: throw UserNotFoundException(creatorId)
-            if (creator.role != UserRole.CREATOR && creator.role != UserRole.ADMIN) {  // 해제된 크리에이터 차단
+            if (!creator.role.isCreatorOrAdmin) {  // 해제된 크리에이터 차단
                 throw ForbiddenException(Errors.Subscription.PLAN_UPDATE_PERMISSION_DENIED)
             }
 
@@ -228,7 +227,7 @@ class SubscriptionPlanService(
             updatedPlan.toSubscriptionPlanResponse(creator.toUserSummaryResponse(), subscriptionRepository.countPlanSubscribers(planId))
         }
 
-        cacheService.deletePattern(CacheKeys.Patterns.subscriptionPlans(creatorId))  // 캐시 무효화
+        cacheService.deletePattern(CacheKeys.Patterns.subscriptionPlans(creatorId))
         cacheService.delete(CacheKeys.profile(creatorId))  // 프로필 구독 버튼 노출 여부
 
         return response

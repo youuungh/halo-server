@@ -20,7 +20,6 @@ import org.jetbrains.exposed.v1.core.neq
 import org.jetbrains.exposed.v1.jdbc.update
 
 class MessageRepositoryImpl : MessageRepository {
-
     /** 메시지 생성 */
     override suspend fun createMessage(
         roomId: Int,
@@ -56,14 +55,6 @@ class MessageRepositoryImpl : MessageRepository {
             this.postId = postId
             this.clientTempId = clientTempId
         }
-    }
-
-    /** 메시지 삭제 */
-    override suspend fun deleteMessage(messageId: Int) {
-        val message = MessageDao.findById(messageId) ?: return
-
-        message.isDeleted = true
-        message.deletedAt = nowUtc()
     }
 
     /** 메시지 조회 */
@@ -130,6 +121,20 @@ class MessageRepositoryImpl : MessageRepository {
             .toList()
     }
 
+    /** 검색 메시지 수 */
+    override suspend fun countSearchMessages(roomId: Int, query: String, clearedAt: LocalDateTime?): Int {
+        val searchPattern = containsLikePattern(query)
+        return MessageDao.find {
+            var condition = (MessageTable.roomId eq roomId) and
+                    (MessageTable.isDeleted eq false) and
+                    (MessageTable.content ilike searchPattern)
+            if (clearedAt != null) {
+                condition = condition and (MessageTable.createdAt greater clearedAt)
+            }
+            condition
+        }.count().toInt()
+    }
+
     /** 상대 메시지 일괄 읽음 처리 */
     override suspend fun markAllRead(roomId: Int, receiverId: Int): MessageReadInfo {
         val now = nowUtc()
@@ -189,17 +194,11 @@ class MessageRepositoryImpl : MessageRepository {
         )
     }
 
-    /** 검색 메시지 수 */
-    override suspend fun countSearchMessages(roomId: Int, query: String, clearedAt: LocalDateTime?): Int {
-        val searchPattern = containsLikePattern(query)
-        return MessageDao.find {
-            var condition = (MessageTable.roomId eq roomId) and
-                    (MessageTable.isDeleted eq false) and
-                    (MessageTable.content ilike searchPattern)
-            if (clearedAt != null) {
-                condition = condition and (MessageTable.createdAt greater clearedAt)
-            }
-            condition
-        }.count().toInt()
+    /** 메시지 삭제 */
+    override suspend fun deleteMessage(messageId: Int) {
+        val message = MessageDao.findById(messageId) ?: return
+
+        message.isDeleted = true
+        message.deletedAt = nowUtc()
     }
 }

@@ -169,7 +169,7 @@ object Constants {
         const val FOLLOW_RECOMMENDATION_PER_SOURCE_LIMIT = 20  // 팔로잉 한 명당 가져오는 팔로잉 수
 
         // Preview
-        const val MENTION_NOTIFICATION_PREVIEW_LENGTH = 50
+        const val COMMENT_NOTIFICATION_PREVIEW_LENGTH = 50
 
         // Media
         const val MAX_HASHTAGS_PER_POST = 30
@@ -216,20 +216,8 @@ object Constants {
         const val MAX_REVIEW_IMAGES = 5
         const val REVIEW_WRITE_DEADLINE_DAYS = 30
 
-        // 배송·택배사
-        const val CARRIER_CJ = "CJ대한통운"
-        const val CARRIER_EPOST = "우체국택배"
-        const val CARRIER_HANJIN = "한진택배"
-        const val CARRIER_LOTTE = "롯데택배"
-        const val CARRIER_LOGEN = "로젠택배"
-
         // 배송·소요일
-        const val DELIVERY_DAYS_CJ = 2
-        const val DELIVERY_DAYS_EPOST = 3
-        const val DELIVERY_DAYS_HANJIN = 2
-        const val DELIVERY_DAYS_LOTTE = 2
-        const val DELIVERY_DAYS_LOGEN = 3
-        const val DELIVERY_DAYS_DEFAULT = 3
+        const val DELIVERY_DAYS_DEFAULT = 3  // 목록에 없는 택배사
 
         // 배송·배송비
         val DEFAULT_SHIPPING_FEE = BigDecimal("3000")

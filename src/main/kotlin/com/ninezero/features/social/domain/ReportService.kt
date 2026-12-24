@@ -202,7 +202,8 @@ class ReportService(
         val affected = query {
             when (targetType) {
                 ReportTargetType.POST -> {
-                    val post = postRepository.findPostByIdWithDeleted(targetId) ?: throw NotFoundException(Errors.Social.Post.POST_NOT_FOUND)
+                    val post = postRepository.findPostByIdWithDeleted(targetId)
+                        ?: throw NotFoundException(Errors.Social.Post.POST_NOT_FOUND)
                     if (!post.isBlinded) throw InvalidInputException(Errors.Social.Report.NOT_BLINDED)
                     post.isActive = true
                     post.isBlinded = false

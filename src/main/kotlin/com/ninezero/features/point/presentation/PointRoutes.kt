@@ -5,6 +5,7 @@ import com.ninezero.core.common.config.Messages
 import com.ninezero.core.common.config.PointType
 import com.ninezero.core.common.util.*
 import com.ninezero.features.point.domain.PointService
+import com.ninezero.features.point.presentation.models.response.PointExpireResponse
 import io.github.smiley4.ktoropenapi.get
 import io.github.smiley4.ktoropenapi.post
 import io.ktor.http.*
@@ -84,15 +85,8 @@ fun Route.pointRoutes() {
                 call.requireAdminId() ?: return@post
 
                 val expiredCount = pointService.expirePoints()
-                call.respond(
-                    HttpStatusCode.OK,
-                    ApiResponse.success(
-                        mapOf(
-                            "expiredCount" to expiredCount,
-                            "message" to Messages.Point.POINT_EXPIRED_COUNT.format(expiredCount)
-                        )
-                    )
-                )
+                val response = PointExpireResponse(expiredCount, Messages.Point.POINT_EXPIRED_COUNT.format(expiredCount))
+                call.respond(HttpStatusCode.OK, ApiResponse.success(response))
             }
         }
     }

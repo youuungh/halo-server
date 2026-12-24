@@ -8,6 +8,7 @@ import com.ninezero.core.common.exception.InvalidInputException
 import com.ninezero.core.common.exception.NotFoundException
 import com.ninezero.core.common.util.nowUtc
 import com.ninezero.core.common.util.query
+import com.ninezero.core.common.util.utcFromNow
 import com.ninezero.core.storage.FileUploadService
 import com.ninezero.core.storage.ImageProcessingService
 import com.ninezero.core.storage.StorageConfig
@@ -26,6 +27,15 @@ class MediaUploadService(
     private val fileUploadService: FileUploadService,
     private val imageProcessingService: ImageProcessingService
 ) {
+    private companion object {
+        val ISSUE_TTL = 2.hours
+        val CLEANUP_GRACE = 1.hours
+        val CONSUMED_RETENTION = 1.days
+        const val CLEANUP_BATCH = 500
+        const val VIDEO_HEAD_BYTES = 16
+        const val MIME_TYPE_MAX_LENGTH = 100  // media_uploads.mime_type 길이
+        val EXTENSION_PATTERN = Regex("[a-z0-9]{1,10}")
+    }
 
     /** 확인을 마친 업로드 */
     data class VerifiedUpload(
@@ -59,7 +69,7 @@ class MediaUploadService(
         val extension = if (purpose.isVideo) videoExtension(mimeType) else fileExtension(originalFileName)
         val path = StoragePaths.uploadPath(purpose, targetId, userId, extension)  // 경로·파일명은 서버가 정함
         val uploadUrl = fileUploadService.createSignedUploadUrl(purpose.bucket, path)
-        val expiresAt = (Clock.System.now() + ISSUE_TTL).toLocalDateTime(TimeZone.UTC)
+        val expiresAt = utcFromNow(ISSUE_TTL)
 
         val upload = query {
             mediaUploadRepository.createUpload(userId, purpose, targetId, purpose.bucket, path, mimeType, size, expiresAt)
@@ -147,16 +157,6 @@ class MediaUploadService(
     /** 원래 파일명 확장자 */
     private fun fileExtension(fileName: String?): String =
         fileName?.substringAfterLast('.', "")?.lowercase()?.takeIf { EXTENSION_PATTERN.matches(it) } ?: "bin"
-
-    private companion object {
-        val ISSUE_TTL = 2.hours
-        val CLEANUP_GRACE = 1.hours
-        val CONSUMED_RETENTION = 1.days
-        const val CLEANUP_BATCH = 500
-        const val VIDEO_HEAD_BYTES = 16
-        const val MIME_TYPE_MAX_LENGTH = 100  // media_uploads.mime_type 길이
-        val EXTENSION_PATTERN = Regex("[a-z0-9]{1,10}")
-    }
 }
 
 private val UploadPurpose.bucket: String

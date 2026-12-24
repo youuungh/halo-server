@@ -42,7 +42,7 @@ class ReviewService(
 ) {
     private val logger = logger()
 
-    // =====  리뷰 생성 =====
+    // ===== 리뷰 생성 =====
 
     suspend fun createReview(userId: Int, request: ReviewRequest): ReviewResponse {
         val (response, creatorId) = insertReview(userId, request)
@@ -163,7 +163,7 @@ class ReviewService(
                 productId = request.productId,
                 orderId = request.orderId,
                 rating = request.rating,
-                content = content.trim(),
+                content = content,
                 images = emptyList()
             )
 
@@ -199,7 +199,7 @@ class ReviewService(
         cacheService.delete(CacheKeys.reviewSummary(productId))
     }
 
-    // =====  리뷰 조회 =====
+    // ===== 리뷰 조회 =====
 
     suspend fun getReviewsByProduct(
         productId: Int,
@@ -294,78 +294,10 @@ class ReviewService(
         return response
     }
 
-    // =====  리뷰 수정 =====
+    // ===== 리뷰 수정 =====
 
     suspend fun updateReview(reviewId: Int, userId: Int, request: UpdateReviewRequest): ReviewResponse =
         applyReviewUpdate(reviewId, userId, request, serverUploaded = emptySet())
-
-    private suspend fun applyReviewUpdate(
-        reviewId: Int,
-        userId: Int,
-        request: UpdateReviewRequest,
-        serverUploaded: Set<String>
-    ): ReviewResponse {
-        val content = request.content?.trim()
-
-        content?.let {
-            CommerceValidation.validateReviewContent(it)
-        }
-
-        request.rating?.let {
-            if (it !in Constants.Commerce.MIN_REVIEW_RATING..Constants.Commerce.MAX_REVIEW_RATING) {
-                throw InvalidInputException(Errors.Commerce.Review.REVIEW_RATING_INVALID)
-            }
-        }
-
-        request.images?.let {
-            if (it.size > Constants.Commerce.MAX_REVIEW_IMAGES) {
-                throw InvalidInputException(Errors.Commerce.Review.REVIEW_IMAGES_COUNT_EXCEEDED)
-            }
-        }
-
-        val (response, productId, removedImages) = query {
-            val review = requireOwnedReview(
-                reviewId = reviewId,
-                userId = userId,
-                errorMessage = Errors.Commerce.Review.REVIEW_UPDATE_PERMISSION_DENIED
-            )
-
-            // 저장돼 있던 이미지와 이번에 서버가 올린 파일만 허용
-            request.images?.let { newImages ->
-                val allowed = review.images.decodeJsonToList().toSet() + serverUploaded
-                if (newImages.any { it !in allowed }) {
-                    throw InvalidInputException(Errors.File.FILE_NOT_OWNED)
-                }
-            }
-
-            // 교체로 빠진 이미지 스냅샷
-            val removed = request.images?.let { newImages ->
-                review.images.decodeJsonToList().filterNot { it in newImages }
-            }.orEmpty()
-
-            val updated = reviewRepository.updateReview(
-                reviewId = reviewId,
-                rating = request.rating,
-                content = content?.trim(),
-                images = request.images
-            ) ?: throw InternalServerException(Errors.Commerce.Review.REVIEW_UPDATE_FAILED)
-
-            val authorSummary = userRepository.findUserById(userId)?.toUserSummaryResponse()
-                ?: throw NotFoundException(Errors.User.USER_NOT_FOUND)
-
-            Triple(updated.toReviewResponse(authorSummary), review.productId, removed)
-        }
-
-        // 평점이 바뀐 경우에만 상품 통계 재계산
-        if (request.rating != null) refreshProductReviewStats(productId)
-
-        invalidateReviewCaches(reviewId, productId)
-
-        // 교체로 빠진 이미지 파일 삭제
-        fileUploadService.deleteByUrls(removedImages)
-
-        return response
-    }
 
     /** 리뷰 수정 + 이미지 교체 */
     suspend fun updateReviewWithImages(
@@ -427,7 +359,75 @@ class ReviewService(
         }
     }
 
-    // =====  리뷰 삭제 =====
+    private suspend fun applyReviewUpdate(
+        reviewId: Int,
+        userId: Int,
+        request: UpdateReviewRequest,
+        serverUploaded: Set<String>
+    ): ReviewResponse {
+        val content = request.content?.trim()
+
+        content?.let {
+            CommerceValidation.validateReviewContent(it)
+        }
+
+        request.rating?.let {
+            if (it !in Constants.Commerce.MIN_REVIEW_RATING..Constants.Commerce.MAX_REVIEW_RATING) {
+                throw InvalidInputException(Errors.Commerce.Review.REVIEW_RATING_INVALID)
+            }
+        }
+
+        request.images?.let {
+            if (it.size > Constants.Commerce.MAX_REVIEW_IMAGES) {
+                throw InvalidInputException(Errors.Commerce.Review.REVIEW_IMAGES_COUNT_EXCEEDED)
+            }
+        }
+
+        val (response, productId, removedImages) = query {
+            val review = requireOwnedReview(
+                reviewId = reviewId,
+                userId = userId,
+                errorMessage = Errors.Commerce.Review.REVIEW_UPDATE_PERMISSION_DENIED
+            )
+
+            // 저장돼 있던 이미지와 이번에 서버가 올린 파일만 허용
+            request.images?.let { newImages ->
+                val allowed = review.images.decodeJsonToList().toSet() + serverUploaded
+                if (newImages.any { it !in allowed }) {
+                    throw InvalidInputException(Errors.File.FILE_NOT_OWNED)
+                }
+            }
+
+            // 교체로 빠진 이미지 스냅샷
+            val removed = request.images?.let { newImages ->
+                review.images.decodeJsonToList().filterNot { it in newImages }
+            }.orEmpty()
+
+            val updated = reviewRepository.updateReview(
+                reviewId = reviewId,
+                rating = request.rating,
+                content = content,
+                images = request.images
+            ) ?: throw InternalServerException(Errors.Commerce.Review.REVIEW_UPDATE_FAILED)
+
+            val authorSummary = userRepository.findUserById(userId)?.toUserSummaryResponse()
+                ?: throw NotFoundException(Errors.User.USER_NOT_FOUND)
+
+            Triple(updated.toReviewResponse(authorSummary), review.productId, removed)
+        }
+
+        // 평점이 바뀐 경우에만 상품 통계 재계산
+        if (request.rating != null) refreshProductReviewStats(productId)
+
+        invalidateReviewCaches(reviewId, productId)
+
+        // 교체로 빠진 이미지 파일 삭제
+        fileUploadService.deleteByUrls(removedImages)
+
+        return response
+    }
+
+    // ===== 리뷰 삭제 =====
 
     suspend fun deleteReview(reviewId: Int, userId: Int) {
         val (deleted, imageUrls, productId) = query {
@@ -453,7 +453,7 @@ class ReviewService(
         invalidateReviewCaches(reviewId, productId)
     }
 
-    // =====  리뷰 요약 =====
+    // ===== 리뷰 요약 =====
 
     suspend fun getReviewSummary(productId: Int): ReviewSummaryResponse {
         val cacheKey = CacheKeys.reviewSummary(productId)
@@ -479,7 +479,7 @@ class ReviewService(
         return response
     }
 
-    // =====  공통 보조 =====
+    // ===== 공통 보조 =====
 
     private suspend fun invalidateReviewCaches(reviewId: Int, productId: Int) {
         cacheService.delete(CacheKeys.review(reviewId))

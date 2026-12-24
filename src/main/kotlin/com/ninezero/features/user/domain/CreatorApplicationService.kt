@@ -54,7 +54,7 @@ class CreatorApplicationService(
         val postIds: List<Int>
     )
 
-    // =====  신청 =====
+    // ===== 신청 =====
 
     suspend fun applyForCreator(
         userId: Int,
@@ -93,7 +93,7 @@ class CreatorApplicationService(
         UserValidation.validateCreatorApplicationReason(reason)
 
         val application = query {
-            // 같은 유저의 동시 신청 직렬화 후 PENDING 재검사
+            // 같은 사용자의 동시 신청 직렬화 후 PENDING 재검사
             UserDao.find { UserTable.id eq userId }.forUpdate().singleOrNull()
                 ?: throw UserNotFoundException(userId)
 
@@ -143,7 +143,7 @@ class CreatorApplicationService(
         }
 
         val userIds = applications.map { it.userId }.distinct()
-        // 프로필 참조는 트랜잭션 안에서 읽는다
+        // 프로필 참조는 트랜잭션 안에서 읽음
         val responses = query {
             val users = userRepository.findUsersByIds(userIds).associateBy { it.id.value }
 
@@ -161,7 +161,7 @@ class CreatorApplicationService(
         return createPagedResponse(responses, pagination)
     }
 
-    // =====  승인·거절 =====
+    // ===== 승인·거절 =====
 
     suspend fun approveApplication(
         applicationId: Int,
@@ -218,7 +218,7 @@ class CreatorApplicationService(
         return Messages.User.APPLICATION_REJECTED
     }
 
-    // =====  강등·셀프 해제 =====
+    // ===== 강등·셀프 해제 =====
 
     suspend fun demoteCreator(userId: Int, reason: String, adminId: Int): String {
         val trimmedReason = reason.trim()
@@ -255,7 +255,7 @@ class CreatorApplicationService(
         return Messages.User.CREATOR_SELF_REVOKED  // 본인 액션 알림 없음
     }
 
-    // =====  신청 취소 =====
+    // ===== 신청 취소 =====
 
     suspend fun cancelApplication(userId: Int) {
         query {
@@ -270,7 +270,7 @@ class CreatorApplicationService(
         }
     }
 
-    // =====  통계 =====
+    // ===== 통계 =====
 
     suspend fun getCreatorStatistics(): CreatorStatisticsResponse {
         val (todayStart, tomorrowStart, weekStart, monthStart) = statisticsDateBoundaries()

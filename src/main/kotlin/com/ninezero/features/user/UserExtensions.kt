@@ -79,7 +79,7 @@ fun UserProfileDao.toProfileResponse(
         postCount = if (isBlocked) 0 else postCount,
         subscriberCount = if (isBlocked) null else subscriberCount,
         hasSubscriptionPlans = if (isBlocked) false else hasSubscriptionPlans,
-        isCreator = role == UserRole.CREATOR || role == UserRole.ADMIN,
+        isCreator = role.isCreatorOrAdmin,
         isBlocked = isBlocked,
         isBlockedByMe = isBlockedByMe,
         isBlockedByOther = isBlockedByOther,

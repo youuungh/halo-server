@@ -16,7 +16,6 @@ import org.jetbrains.exposed.v1.jdbc.update
 import java.math.BigDecimal
 
 class CouponRepositoryImpl : CouponRepository {
-
     /** 쿠폰 생성 */
     override suspend fun create(
         creatorId: Int,
@@ -52,6 +51,40 @@ class CouponRepositoryImpl : CouponRepository {
         }
     }
 
+    /** 쿠폰 조회 */
+    override suspend fun findById(couponId: Int): CouponDao? {
+        return CouponDao.findById(couponId)
+    }
+
+    /** 쿠폰 일괄 조회 */
+    override suspend fun findByIds(couponIds: Collection<Int>): List<CouponDao> {
+        if (couponIds.isEmpty()) return emptyList()
+        return CouponDao.find { CouponTable.id inList couponIds }.toList()
+    }
+
+    /** 코드로 쿠폰 조회 */
+    override suspend fun findByCode(code: String): CouponDao? {
+        return CouponDao.find { CouponTable.code eq code }.singleOrNull()
+    }
+
+    /** 삭제 제외·상태 무관 크리에이터 쿠폰 목록 */
+    override suspend fun findByCreatorId(creatorId: Int, page: Int, limit: Int): List<CouponDao> {
+        return CouponDao.find { (CouponTable.creatorId eq creatorId) and (CouponTable.isDeleted eq false) }
+            .orderBy(CouponTable.createdAt to SortOrder.DESC, CouponTable.id to SortOrder.DESC)  // 최신순
+            .limit(limit).offset(page.toOffset(limit))
+            .toList()
+    }
+
+    /** 크리에이터의 삭제 제외 쿠폰 수 */
+    override suspend fun countByCreatorId(creatorId: Int): Long {
+        return CouponDao.find { (CouponTable.creatorId eq creatorId) and (CouponTable.isDeleted eq false) }.count()
+    }
+
+    /** 쿠폰 코드 중복 여부 */
+    override suspend fun existsByCode(code: String): Boolean {
+        return !CouponDao.find { CouponTable.code eq code }.empty()
+    }
+
     /** 쿠폰 부분 수정 */
     override suspend fun updateCoupon(
         couponId: Int,
@@ -82,14 +115,6 @@ class CouponRepositoryImpl : CouponRepository {
         return true
     }
 
-    /** 삭제됨 표시와 비활성화로 쿠폰 삭제 */
-    override suspend fun deleteCoupon(couponId: Int): Boolean {
-        val coupon = CouponDao.findById(couponId) ?: return false
-        coupon.status = CouponStatus.DISABLED
-        coupon.isDeleted = true
-        return true
-    }
-
     /** 크리에이터 해제용 쿠폰 비활성화 */
     override suspend fun disableActiveCouponsByCreator(creatorId: Int): Int {
         return CouponTable.update({
@@ -100,28 +125,12 @@ class CouponRepositoryImpl : CouponRepository {
         }
     }
 
-    /** 쿠폰 조회 */
-    override suspend fun findById(couponId: Int): CouponDao? {
-        return CouponDao.findById(couponId)
-    }
-
-    /** 쿠폰 일괄 조회 */
-    override suspend fun findByIds(couponIds: Collection<Int>): List<CouponDao> {
-        if (couponIds.isEmpty()) return emptyList()
-        return CouponDao.find { CouponTable.id inList couponIds }.toList()
-    }
-
-    /** 코드로 쿠폰 조회 */
-    override suspend fun findByCode(code: String): CouponDao? {
-        return CouponDao.find { CouponTable.code eq code }.singleOrNull()
-    }
-
-    /** 삭제 제외·상태 무관 크리에이터 쿠폰 목록 */
-    override suspend fun findByCreatorId(creatorId: Int, page: Int, limit: Int): List<CouponDao> {
-        return CouponDao.find { (CouponTable.creatorId eq creatorId) and (CouponTable.isDeleted eq false) }
-            .orderBy(CouponTable.createdAt to SortOrder.DESC, CouponTable.id to SortOrder.DESC)  // 최신순
-            .limit(limit).offset(page.toOffset(limit))
-            .toList()
+    /** 삭제됨 표시와 비활성화로 쿠폰 삭제 */
+    override suspend fun deleteCoupon(couponId: Int): Boolean {
+        val coupon = CouponDao.findById(couponId) ?: return false
+        coupon.status = CouponStatus.DISABLED
+        coupon.isDeleted = true
+        return true
     }
 
     override suspend fun findByCodeForUpdate(code: String): CouponDao? {
@@ -133,15 +142,5 @@ class CouponRepositoryImpl : CouponRepository {
         val coupon = CouponDao.findById(couponId) ?: return false
         coupon.issuedQuantity += 1
         return true
-    }
-
-    /** 크리에이터의 삭제 제외 쿠폰 수 */
-    override suspend fun countByCreatorId(creatorId: Int): Long {
-        return CouponDao.find { (CouponTable.creatorId eq creatorId) and (CouponTable.isDeleted eq false) }.count()
-    }
-
-    /** 쿠폰 코드 중복 여부 */
-    override suspend fun existsByCode(code: String): Boolean {
-        return !CouponDao.find { CouponTable.code eq code }.empty()
     }
 }

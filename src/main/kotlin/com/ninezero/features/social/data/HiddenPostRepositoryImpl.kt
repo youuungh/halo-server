@@ -28,7 +28,7 @@ class HiddenPostRepositoryImpl : HiddenPostRepository {
         }
     }
 
-    /** 유저가 숨긴 포스트 id 전체 */
+    /** 사용자가 숨긴 포스트 id 전체 */
     override suspend fun findHiddenPostIds(userId: Int): List<Int> {
         return HiddenPostDao.find {
             (HiddenPostTable.userId eq userId) and (HiddenPostTable.isActive eq true)

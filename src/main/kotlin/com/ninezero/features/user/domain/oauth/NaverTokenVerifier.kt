@@ -33,31 +33,35 @@ class NaverTokenVerifier : SocialTokenVerifier {
         }
     }
 
+    companion object {
+        private const val NAVER_API = "https://openapi.naver.com"
+    }
+
     override suspend fun verify(token: String): SocialIdentity {
         val response = try {
             client.get("$NAVER_API/v1/nid/me") {
                 header(HttpHeaders.Authorization, "Bearer $token")
             }
         } catch (e: Exception) {
-            logger.warn("네이버 API 호출 실패: ${e.message}")
+            logger.warn("네이버 API 호출 실패: {}", e.message)
             throw InvalidCredentialsException(Errors.User.INVALID_SOCIAL_TOKEN)
         }
 
         if (!response.status.isSuccess()) {
-            logger.warn("네이버 API 응답 오류: ${response.status}")
+            logger.warn("네이버 API 응답 오류: {}", response.status)
             throw InvalidCredentialsException(Errors.User.INVALID_SOCIAL_TOKEN)
         }
 
         val result = try {
             response.body<NaverMeResponse>()
         } catch (e: Exception) {
-            logger.warn("네이버 API 응답 해석 실패: ${e.message}")
+            logger.warn("네이버 API 응답 해석 실패: {}", e.message)
             throw InvalidCredentialsException(Errors.User.INVALID_SOCIAL_TOKEN)
         }
 
         val profile = result.response
         if (result.resultcode != "00" || profile == null) {
-            logger.warn("네이버 프로필 조회 실패: resultcode=${result.resultcode}")
+            logger.warn("네이버 프로필 조회 실패: resultcode={}", result.resultcode)
             throw InvalidCredentialsException(Errors.User.INVALID_SOCIAL_TOKEN)
         }
 
@@ -69,10 +73,6 @@ class NaverTokenVerifier : SocialTokenVerifier {
             name = profile.nickname ?: profile.name,
             picture = profile.profileImage
         )
-    }
-
-    companion object {
-        private const val NAVER_API = "https://openapi.naver.com"
     }
 }
 

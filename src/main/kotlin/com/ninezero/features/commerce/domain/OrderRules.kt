@@ -1,16 +1,17 @@
 package com.ninezero.features.commerce.domain
 
+import com.ninezero.core.common.config.Carrier
 import com.ninezero.core.common.config.Constants
 import com.ninezero.core.common.config.OrderStatus
 import com.ninezero.core.common.config.PaymentStatus
 import com.ninezero.core.common.config.ShippingStatus
 import com.ninezero.core.common.config.SubscriptionPlanTier
-import com.ninezero.core.common.config.UserRole
 import com.ninezero.core.common.exception.ConflictException
 import com.ninezero.core.common.exception.Errors
 import com.ninezero.core.common.exception.ForbiddenException
 import com.ninezero.core.common.exception.UserNotFoundException
 import com.ninezero.core.common.util.nowUtc
+import com.ninezero.core.common.util.utcFromNow
 import com.ninezero.core.database.entities.commerce.OrderDao
 import com.ninezero.core.database.entities.commerce.OrderItemDao
 import com.ninezero.core.database.entities.commerce.OrderShipmentDao
@@ -20,16 +21,13 @@ import com.ninezero.features.commerce.presentation.models.response.OrderCreatorG
 import com.ninezero.features.user.data.UserRepository
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.LocalDateTime
-import kotlinx.datetime.TimeZone
 import kotlinx.datetime.format
-import kotlinx.datetime.toLocalDateTime
 import kotlinx.serialization.json.Json
 import java.math.BigDecimal
 import java.math.RoundingMode
-import kotlin.time.Clock
 import kotlin.time.Duration.Companion.days
 
-// =====  금액 계산 =====
+// ===== 금액 계산 =====
 
 /** 그룹 취소로 되돌릴 금액 */
 internal data class GroupCancelAmounts(
@@ -100,41 +98,16 @@ private fun splitDiscount(
         .coerceAtMost(totalDiscount)
 }
 
-// =====  배송 상태 병합 =====
+// ===== 배송 상태 병합 =====
 
 internal fun mergeOrderState(
     order: OrderDao,
     shipments: List<OrderShipmentDao>
 ) {
     val activeShipments = shipments.filter { it.status != OrderStatus.CANCELLED }
-    if (activeShipments.isEmpty()) {
-        order.status = OrderStatus.CANCELLED
-        order.shippingStatus = ShippingStatus.PREPARING
-        order.trackingNumber = null
-        order.carrier = null
-        order.estimatedDeliveryDate = null
-        order.actualDeliveryDate = null
-        return
-    }
-
-    order.status = when {
-        activeShipments.all { it.status == OrderStatus.DELIVERED } -> OrderStatus.DELIVERED
-        activeShipments.any {
-            it.status == OrderStatus.CONFIRMED ||
-                it.status == OrderStatus.DELIVERED ||
-                !it.trackingNumber.isNullOrBlank() ||
-                it.shippingStatus != ShippingStatus.PREPARING
-        } -> OrderStatus.CONFIRMED
-        else -> OrderStatus.PENDING
-    }
-
-    order.shippingStatus = when {
-        activeShipments.all { it.shippingStatus == ShippingStatus.DELIVERED } -> ShippingStatus.DELIVERED
-        activeShipments.any { it.shippingStatus == ShippingStatus.OUT_FOR_DELIVERY } -> ShippingStatus.OUT_FOR_DELIVERY
-        activeShipments.any { it.shippingStatus == ShippingStatus.IN_TRANSIT } -> ShippingStatus.IN_TRANSIT
-        activeShipments.any { it.shippingStatus == ShippingStatus.SHIPPED } -> ShippingStatus.SHIPPED
-        else -> ShippingStatus.PREPARING
-    }
+    val activeStates = activeShipments.map { FulfillmentState(it.status, it.shippingStatus, it.trackingNumber) }
+    order.status = mergeActiveStatus(activeStates)
+    order.shippingStatus = mergeActiveShippingStatus(activeStates)
 
     val singleActiveShipment = activeShipments.singleOrNull()
     order.trackingNumber = singleActiveShipment?.trackingNumber
@@ -146,44 +119,46 @@ internal fun mergeOrderState(
 internal fun mergeOrderStatus(
     order: OrderDao,
     creatorGroups: List<OrderCreatorGroupResponse>
-): OrderStatus {
-    if (creatorGroups.isEmpty()) return order.status
-
-    val activeGroups = creatorGroups.filter { it.status != OrderStatus.CANCELLED }
-    if (activeGroups.isEmpty()) return OrderStatus.CANCELLED
-    if (activeGroups.all { it.status == OrderStatus.DELIVERED }) return OrderStatus.DELIVERED
-
-    return if (activeGroups.any {
-            it.status == OrderStatus.CONFIRMED ||
-                it.status == OrderStatus.DELIVERED ||
-                !it.trackingNumber.isNullOrBlank() ||
-                it.shippingStatus != ShippingStatus.PREPARING
-        }
-    ) {
-        OrderStatus.CONFIRMED
-    } else {
-        OrderStatus.PENDING
-    }
-}
+): OrderStatus =
+    if (creatorGroups.isEmpty()) order.status else mergeActiveStatus(creatorGroups.activeStates())
 
 internal fun mergeShippingStatus(
     creatorGroups: List<OrderCreatorGroupResponse>
-): ShippingStatus {
-    if (creatorGroups.isEmpty()) return ShippingStatus.PREPARING
+): ShippingStatus = mergeActiveShippingStatus(creatorGroups.activeStates())
 
-    val activeGroups = creatorGroups.filter { it.status != OrderStatus.CANCELLED }
-    if (activeGroups.isEmpty()) return ShippingStatus.PREPARING
+/** 배송과 판매자 그룹에서 상태 병합에 쓰는 값 */
+private data class FulfillmentState(
+    val status: OrderStatus,
+    val shippingStatus: ShippingStatus,
+    val trackingNumber: String?
+)
 
-    return when {
-        activeGroups.all { it.shippingStatus == ShippingStatus.DELIVERED } -> ShippingStatus.DELIVERED
-        activeGroups.any { it.shippingStatus == ShippingStatus.OUT_FOR_DELIVERY } -> ShippingStatus.OUT_FOR_DELIVERY
-        activeGroups.any { it.shippingStatus == ShippingStatus.IN_TRANSIT } -> ShippingStatus.IN_TRANSIT
-        activeGroups.any { it.shippingStatus == ShippingStatus.SHIPPED } -> ShippingStatus.SHIPPED
-        else -> ShippingStatus.PREPARING
-    }
+private fun List<OrderCreatorGroupResponse>.activeStates(): List<FulfillmentState> =
+    filter { it.status != OrderStatus.CANCELLED }
+        .map { FulfillmentState(it.status, it.shippingStatus, it.trackingNumber) }
+
+private fun mergeActiveStatus(states: List<FulfillmentState>): OrderStatus = when {
+    states.isEmpty() -> OrderStatus.CANCELLED
+    states.all { it.status == OrderStatus.DELIVERED } -> OrderStatus.DELIVERED
+    states.any {
+        it.status == OrderStatus.CONFIRMED ||
+            it.status == OrderStatus.DELIVERED ||
+            !it.trackingNumber.isNullOrBlank() ||
+            it.shippingStatus != ShippingStatus.PREPARING
+    } -> OrderStatus.CONFIRMED
+    else -> OrderStatus.PENDING
 }
 
-// =====  주문 생성 보조 =====
+private fun mergeActiveShippingStatus(states: List<FulfillmentState>): ShippingStatus = when {
+    states.isEmpty() -> ShippingStatus.PREPARING
+    states.all { it.shippingStatus == ShippingStatus.DELIVERED } -> ShippingStatus.DELIVERED
+    states.any { it.shippingStatus == ShippingStatus.OUT_FOR_DELIVERY } -> ShippingStatus.OUT_FOR_DELIVERY
+    states.any { it.shippingStatus == ShippingStatus.IN_TRANSIT } -> ShippingStatus.IN_TRANSIT
+    states.any { it.shippingStatus == ShippingStatus.SHIPPED } -> ShippingStatus.SHIPPED
+    else -> ShippingStatus.PREPARING
+}
+
+// ===== 주문 생성 보조 =====
 
 internal fun deserializeSubscriptionTiers(json: String?): Map<Int, SubscriptionPlanTier> {
     if (json.isNullOrBlank()) return emptyMap()
@@ -203,24 +178,16 @@ internal fun generateOrderNumber(): String {
 }
 
 internal fun calcEstimatedDeliveryDate(carrier: String): LocalDateTime {
-    val daysToAdd = when (carrier) {
-        Constants.Commerce.CARRIER_CJ -> Constants.Commerce.DELIVERY_DAYS_CJ
-        Constants.Commerce.CARRIER_EPOST -> Constants.Commerce.DELIVERY_DAYS_EPOST
-        Constants.Commerce.CARRIER_HANJIN -> Constants.Commerce.DELIVERY_DAYS_HANJIN
-        Constants.Commerce.CARRIER_LOTTE -> Constants.Commerce.DELIVERY_DAYS_LOTTE
-        Constants.Commerce.CARRIER_LOGEN -> Constants.Commerce.DELIVERY_DAYS_LOGEN
-        else -> Constants.Commerce.DELIVERY_DAYS_DEFAULT
-    }
-
-    return (Clock.System.now() + daysToAdd.days).toLocalDateTime(TimeZone.UTC)
+    val deliveryDays = Carrier.find(carrier)?.deliveryDays ?: Constants.Commerce.DELIVERY_DAYS_DEFAULT
+    return utcFromNow(deliveryDays.days)
 }
 
-// =====  접근 판정 =====
+// ===== 접근 판정 =====
 
 internal suspend fun requireCreatorRole(userRepository: UserRepository, creatorId: Int) {
     val user = userRepository.findUserById(creatorId)
         ?: throw UserNotFoundException(Errors.User.USER_INFO_NOT_FOUND)
-    if (user.role != UserRole.CREATOR && user.role != UserRole.ADMIN) {
+    if (!user.role.isCreatorOrAdmin) {
         throw ForbiddenException(Errors.Commerce.Order.CREATOR_PERMISSION_REQUIRED)
     }
 }

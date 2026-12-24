@@ -8,6 +8,7 @@ import kotlinx.serialization.Serializable
 data class ThreadCommentResponse(
     val id: Int,
     val content: String,
+    val mentions: List<MentionResponse> = emptyList(),
     val mediaItems: List<MediaItemResponse> = emptyList(),
     val author: UserSummaryResponse,
     val replyTo: UserSummaryResponse? = null,

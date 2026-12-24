@@ -175,6 +175,31 @@ class ChatServiceTest {
         }
     }
 
+    @Test
+    fun `채팅방 알림 끄기는 본인 쪽에만 적용되고 내 다른 기기에도 알린다`() {
+        runBlocking {
+            clearMocks(webSocketManager, answers = false)
+            val user1 = TestFixtures.createTestUser(email = "user1@example.com", username = "user1")
+            val user2 = TestFixtures.createTestUser(email = "user2@example.com", username = "user2")
+            val chatRoom = chatService.getOrCreateChatRoom(user1.id.value, user2.id.value)
+
+            chatService.setMuted(chatRoom.id, user1.id.value, true, senderSessionId = "session-a")
+
+            assertEquals(true, chatService.getChatRoomById(chatRoom.id, user1.id.value).isMuted)
+            assertEquals(false, chatService.getChatRoomById(chatRoom.id, user2.id.value).isMuted)
+            coVerify(exactly = 1) {
+                webSocketManager.sendToUserExcept(
+                    user1.id.value,
+                    "session-a",
+                    match { it.contains("\"ROOM_MUTED\"") && it.contains("\"muted\":true") }
+                )
+            }
+
+            chatService.setMuted(chatRoom.id, user1.id.value, false)
+            assertEquals(false, chatService.getMyChatRooms(user1.id.value, false, 1, 10).items.single().isMuted)
+        }
+    }
+
     // ===== 채팅방 사용자별 삭제 테스트 =====
 
     @Test

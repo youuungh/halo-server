@@ -19,6 +19,8 @@ object ChatRoomTable : BaseIntIdTable("chat_rooms") {
     val user2UnreadCount = integer("user2_unread_count").default(0)
     val user1Archived = bool("user1_archived").default(false)
     val user2Archived = bool("user2_archived").default(false)
+    val user1Muted = bool("user1_muted").default(false)
+    val user2Muted = bool("user2_muted").default(false)
     val user1ClearedAt = datetime("user1_cleared_at").nullable()
     val user2ClearedAt = datetime("user2_cleared_at").nullable()
 
@@ -43,6 +45,8 @@ class ChatRoomDao(id: EntityID<Int>) : BaseIntEntity(id, ChatRoomTable) {
     var user2UnreadCount by ChatRoomTable.user2UnreadCount
     var user1Archived by ChatRoomTable.user1Archived
     var user2Archived by ChatRoomTable.user2Archived
+    var user1Muted by ChatRoomTable.user1Muted
+    var user2Muted by ChatRoomTable.user2Muted
     var user1ClearedAt by ChatRoomTable.user1ClearedAt
     var user2ClearedAt by ChatRoomTable.user2ClearedAt
 }

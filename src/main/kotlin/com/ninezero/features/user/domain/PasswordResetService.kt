@@ -10,11 +10,7 @@ import com.ninezero.core.security.TokenHasher
 import com.ninezero.core.websocket.WebSocketManager
 import com.ninezero.features.user.data.UserRepository
 import com.ninezero.features.user.presentation.models.response.VerifyResetCodeResponse
-import kotlinx.datetime.TimeZone
-import kotlinx.datetime.toLocalDateTime
 import java.util.*
-import kotlin.time.Clock
-import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 
@@ -40,26 +36,17 @@ class PasswordResetService(
 
             val lastSentAt = foundUser.passwordResetCodeLastSentAt
 
-            val waitUntil = Clock.System.now()
-                .minus(Constants.User.RESET_CODE_RESEND_WAIT_SECONDS.seconds)
-                .toLocalDateTime(TimeZone.UTC)
-            if (lastSentAt != null && lastSentAt > waitUntil) {
-                throw TooManyRequestsException(Errors.User.RESET_CODE_RESEND_TOO_SOON)
-            }
-
-            // 시간당 전송 상한 확인
-            val windowThreshold = Clock.System.now().minus(1.hours).toLocalDateTime(TimeZone.UTC)
-            val sentCount = if (lastSentAt != null && lastSentAt > windowThreshold) {
-                foundUser.passwordResetCodeSentCount
-            } else 0
-            if (sentCount >= Constants.User.RESET_CODE_MAX_SENDS_PER_HOUR) {
-                throw TooManyRequestsException(Errors.User.RESET_CODE_SEND_LIMIT_EXCEEDED)
-            }
+            val sentCount = checkCodeSendLimit(
+                sentCount = foundUser.passwordResetCodeSentCount,
+                lastSentAt = lastSentAt,
+                resendWait = Constants.User.RESET_CODE_RESEND_WAIT_SECONDS.seconds,
+                maxSendsPerHour = Constants.User.RESET_CODE_MAX_SENDS_PER_HOUR,
+                tooSoonMessage = Errors.User.RESET_CODE_RESEND_TOO_SOON,
+                limitMessage = Errors.User.RESET_CODE_SEND_LIMIT_EXCEEDED
+            )
 
             val code = generateVerificationCode()
-            val codeExpiry = Clock.System.now()
-                .plus(Constants.User.RESET_CODE_VALIDITY_MINUTES.minutes)
-                .toLocalDateTime(TimeZone.UTC)
+            val codeExpiry = utcFromNow(Constants.User.RESET_CODE_VALIDITY_MINUTES.minutes)
 
             userRepository.savePasswordResetCode(
                 userId = foundUser.id.value,
@@ -115,9 +102,7 @@ class PasswordResetService(
             userRepository.clearPasswordResetCode(user.id.value)
 
             val token = UUID.randomUUID().toString()
-            val tokenExpiry = Clock.System.now()
-                .plus(Constants.User.RESET_TOKEN_VALIDITY_MINUTES.minutes)
-                .toLocalDateTime(TimeZone.UTC)
+            val tokenExpiry = utcFromNow(Constants.User.RESET_TOKEN_VALIDITY_MINUTES.minutes)
             userRepository.setPasswordResetToken(
                 userId = user.id.value,
                 token = token,

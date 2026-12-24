@@ -10,7 +10,6 @@ import org.jetbrains.exposed.v1.core.eq
 import org.jetbrains.exposed.v1.jdbc.deleteWhere
 
 class SearchHistoryRepositoryImpl : SearchHistoryRepository {
-
     /** 검색 기록 생성 */
     override suspend fun createHistory(
         userId: Int,
@@ -47,29 +46,12 @@ class SearchHistoryRepositoryImpl : SearchHistoryRepository {
         }
     }
 
-    /** 본인 검색 기록 삭제 */
-    override suspend fun deleteHistory(userId: Int, historyId: Int): Boolean {
-        val history = SearchHistoryDao.find {
-            (SearchHistoryTable.id eq historyId) and (SearchHistoryTable.userId eq userId)
-        }.firstOrNull()
-
-        history?.delete()
-        return history != null
-    }
-
-    /** 유저의 검색 기록 전부 삭제 */
-    override suspend fun clearHistories(userId: Int): Int {
-        return SearchHistoryTable.deleteWhere {
-            this.userId eq userId
-        }
-    }
-
     /** 검색 기록 조회 */
     override suspend fun findHistoryById(historyId: Int): SearchHistoryDao? {
         return SearchHistoryDao.findById(historyId)
     }
 
-    /** 유저의 검색 기록 목록 조회 */
+    /** 사용자의 검색 기록 목록 조회 */
     override suspend fun findHistories(
         userId: Int,
         page: Int,
@@ -83,10 +65,27 @@ class SearchHistoryRepositoryImpl : SearchHistoryRepository {
             .toList()
     }
 
-    /** 유저의 검색 기록 수 */
+    /** 사용자의 검색 기록 수 */
     override suspend fun countHistories(userId: Int): Long {
         return SearchHistoryDao.find {
             SearchHistoryTable.userId eq userId
         }.count()
+    }
+
+    /** 본인 검색 기록 삭제 */
+    override suspend fun deleteHistory(userId: Int, historyId: Int): Boolean {
+        val history = SearchHistoryDao.find {
+            (SearchHistoryTable.id eq historyId) and (SearchHistoryTable.userId eq userId)
+        }.firstOrNull()
+
+        history?.delete()
+        return history != null
+    }
+
+    /** 사용자의 검색 기록 전부 삭제 */
+    override suspend fun clearHistories(userId: Int): Int {
+        return SearchHistoryTable.deleteWhere {
+            this.userId eq userId
+        }
     }
 }

@@ -22,8 +22,12 @@ import kotlinx.datetime.DatePeriod
 import kotlinx.datetime.LocalDateTime
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.plus
+import kotlinx.datetime.toInstant
 import kotlinx.datetime.toLocalDateTime
+import org.jetbrains.exposed.v1.core.and
 import org.jetbrains.exposed.v1.core.eq
+import org.jetbrains.exposed.v1.core.greaterEq
+import org.jetbrains.exposed.v1.core.neq
 import java.math.BigDecimal
 import kotlin.time.Duration.Companion.days
 
@@ -39,28 +43,44 @@ class PointService(
     suspend fun createPointAccountInTransaction(userId: Int): PointDao =
         pointRepository.findByUserId(userId) ?: pointRepository.createPointAccount(userId)
 
-    // =====  잔액 =====
+    // ===== 잔액 =====
 
     suspend fun getBalance(userId: Int): PointBalanceResponse {
         return query {
             val point = pointRepository.findByUserId(userId)
                 ?: throw NotFoundException(Errors.Point.POINT_ACCOUNT_NOT_FOUND)
 
-            val now = nowUtc()
-            val nextExpiring = pointHistoryRepository.findNextExpiring(userId, now)
+            val (expiringPoints, expiresAt) =
+                nextExpiring(point.balance, pointHistoryRepository.findActiveEarns(userId, nowUtc()))
 
             PointBalanceResponse(
                 balance = point.balance.toAmountString(),
                 totalEarned = point.totalEarned.toAmountString(),
                 totalUsed = point.totalUsed.toAmountString(),
                 totalExpired = point.totalExpired.toAmountString(),
-                expiringPoints = nextExpiring?.amount?.toAmountString() ?: "0",
-                expiresAt = nextExpiring?.expiresAt
+                expiringPoints = expiringPoints.toAmountString(),
+                expiresAt = expiresAt
             )
         }
     }
 
-    // =====  내역 =====
+    /** 먼저 만료될 금액과 시각, 먼저 받은 것부터 사용 */
+    private fun nextExpiring(
+        balance: BigDecimal,
+        earnsLatestFirst: List<PointHistoryDao>
+    ): Pair<BigDecimal, LocalDateTime?> {
+        var left = balance
+        var next: Pair<BigDecimal, LocalDateTime?> = BigDecimal.ZERO to null
+        for (earn in earnsLatestFirst) {
+            if (left <= BigDecimal.ZERO) break
+            val remaining = earn.amount.min(left)
+            next = remaining to earn.expiresAt
+            left -= remaining
+        }
+        return next
+    }
+
+    // ===== 내역 =====
 
     suspend fun getHistory(
         userId: Int,
@@ -92,7 +112,7 @@ class PointService(
         }
     }
 
-    // =====  적립 =====
+    // ===== 적립 =====
 
     fun earnPointsInTransaction(
         userId: Int,
@@ -103,7 +123,7 @@ class PointService(
         PointValidation.validatePointAmount(amount)
         PointValidation.validatePointReason(description)
 
-        // 같은 유저의 동시 적립을 직렬화한 뒤 멱등 판정
+        // 같은 사용자의 동시 적립을 직렬화한 뒤 멱등 판정
         val point = PointDao.find { PointTable.userId eq userId }.forUpdate().singleOrNull()
             ?.also { it.refresh(flush = false) }
             ?: PointDao.new { this.userId = userId }
@@ -136,7 +156,7 @@ class PointService(
         return amount
     }
 
-    // =====  사용 =====
+    // ===== 사용 =====
 
     fun usePointsInTransaction(
         userId: Int,
@@ -169,7 +189,7 @@ class PointService(
         }
     }
 
-    // =====  환불 =====
+    // ===== 환불 =====
 
     fun refundPointsInTransaction(
         userId: Int,
@@ -196,9 +216,39 @@ class PointService(
             this.orderId = orderId
             this.description = "주문 취소로 인한 포인트 환불"
         }
+
+        val expired = expiredRefundAmount(userId, orderId, balanceBefore, balanceAfter)
+        if (expired > BigDecimal.ZERO) deductExpired(point, expired)
     }
 
-    // =====  만료 =====
+    /** 돌려준 포인트 중 사용한 뒤 만료일이 지난 금액 */
+    private fun expiredRefundAmount(
+        userId: Int,
+        orderId: Int,
+        balanceBefore: BigDecimal,
+        balanceAfter: BigDecimal
+    ): BigDecimal {
+        val usedAt = PointHistoryDao.find {
+            (PointHistoryTable.userId eq userId) and
+                    (PointHistoryTable.orderId eq orderId) and
+                    (PointHistoryTable.type eq PointType.USE)
+        }.firstOrNull()?.createdAt ?: return BigDecimal.ZERO
+
+        val earnedAfter = usedAt.toInstant(TimeZone.UTC)
+            .minus(Constants.Point.EXPIRATION_DAYS.days)
+            .toLocalDateTime(TimeZone.UTC)
+        val (expiredEarns, activeEarns) = PointHistoryDao.find {
+            (PointHistoryTable.userId eq userId) and (PointHistoryTable.type eq PointType.EARN)
+        }.partition { it.expiresAt == null }
+
+        // 만료 전 적립분에 들어가지 못한 만큼이 만료분
+        val active = activeEarns.sumOf { it.amount }
+        val overflow = (balanceAfter - active).max(BigDecimal.ZERO) - (balanceBefore - active).max(BigDecimal.ZERO)
+        val expiredSinceUse = expiredEarns.filter { it.createdAt > earnedAfter }.sumOf { it.amount }
+        return overflow.min(expiredSinceUse)
+    }
+
+    // ===== 만료 =====
 
     suspend fun expirePoints(): Int {
         val now = nowUtc()
@@ -219,7 +269,7 @@ class PointService(
                 val expired = try {
                     query { expireHistory(historyId) }
                 } catch (e: Exception) {
-                    logger.error("포인트 만료 처리 실패 - historyId: $historyId, error: ${e.message}", e)
+                    logger.error("포인트 만료 처리 실패 - historyId: {}, error: {}", historyId, e.message, e)
                     continue
                 }
 
@@ -232,7 +282,7 @@ class PointService(
 
             // 처리 못 한 내역만 남으면 중단
             if (clearedCount == 0) {
-                logger.error("포인트 만료 처리 중단 - 처리 못 한 내역 ${batch.size}건")
+                logger.error("포인트 만료 처리 중단 - 처리 못 한 내역 {}건", batch.size)
                 break
             }
         }
@@ -249,7 +299,7 @@ class PointService(
                         amount = amount
                     )
                 } catch (e: Exception) {
-                    logger.error("포인트 만료 알림 전송 실패 - userId: $userId, error: ${e.message}", e)
+                    logger.error("포인트 만료 알림 전송 실패 - userId: {}, error: {}", userId, e.message, e)
                 }
             }
         }
@@ -262,7 +312,7 @@ class PointService(
         // 겹친 만료 처리가 이미 차감한 내역은 건너뜀
         val history = PointHistoryDao.find { PointHistoryTable.id eq historyId }.forUpdate().singleOrNull()
             ?.also { it.refresh(flush = false) } ?: return null
-        if (history.expiresAt == null) return null
+        val expiresAt = history.expiresAt ?: return null
 
         // 사용·환불과 같은 잠금으로 동시 변경 유실 방지
         val point = PointDao.find { PointTable.userId eq history.userId }.forUpdate().singleOrNull()
@@ -273,30 +323,36 @@ class PointService(
             return null
         }
 
-        val balanceBefore = point.balance
-        val balanceAfter = balanceBefore.subtract(history.amount)
+        // 먼저 받은 것부터 쓴 것으로 보고 남은 만큼 차감
+        val laterEarned = PointHistoryDao.find {
+            (PointHistoryTable.userId eq history.userId) and
+                    (PointHistoryTable.type eq PointType.EARN) and
+                    (PointHistoryTable.expiresAt greaterEq expiresAt) and
+                    (PointHistoryTable.id neq history.id)
+        }.sumOf { it.amount }
+        val remaining = (point.balance - laterEarned).min(history.amount)
 
-        // 음수 되면 차감 안 함
-        if (balanceAfter < BigDecimal.ZERO) {
-            history.expiresAt = null
-            return null
-        }
+        history.expiresAt = null
+        if (remaining <= BigDecimal.ZERO) return null
+
+        deductExpired(point, remaining)
+        return history.userId to remaining
+    }
+
+    private fun deductExpired(point: PointDao, amount: BigDecimal) {
+        val balanceBefore = point.balance
+        val balanceAfter = balanceBefore.subtract(amount)
 
         point.balance = balanceAfter
-        point.totalExpired = point.totalExpired.add(history.amount)
-
-        // 기존 EARN 내역의 만료일 null로 변경
-        history.expiresAt = null
+        point.totalExpired = point.totalExpired.add(amount)
 
         PointHistoryDao.new {
-            this.userId = history.userId
+            this.userId = point.userId
             this.type = PointType.EXPIRE
-            this.amount = history.amount
+            this.amount = amount
             this.balanceBefore = balanceBefore
             this.balanceAfter = balanceAfter
             this.description = "포인트 유효기간 만료"
         }
-
-        return history.userId to history.amount
     }
 }

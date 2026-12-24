@@ -5,11 +5,11 @@ import java.math.BigDecimal
 
 interface PointRepository {
 
-    // 포인트 계정 조회
-    suspend fun findByUserId(userId: Int): PointDao?
-
     // 포인트 계정 생성
     suspend fun createPointAccount(userId: Int): PointDao
+
+    // 포인트 계정 조회
+    suspend fun findByUserId(userId: Int): PointDao?
 
     // 포인트 잔액·누적 수정
     suspend fun updateBalance(userId: Int, newBalance: BigDecimal): PointDao?

@@ -29,7 +29,7 @@ class SocialAuthService(
     private val userSessionService: UserSessionService,
     private val socialTokenVerifiers: List<SocialTokenVerifier>
 ) {
-    // =====  간편로그인 =====
+    // ===== 간편로그인 =====
 
     suspend fun socialLogin(
         request: SocialLoginRequest,

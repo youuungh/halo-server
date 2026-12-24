@@ -22,7 +22,6 @@ import com.ninezero.features.commerce.presentation.models.response.ProductRespon
 import com.ninezero.features.commerce.presentation.models.response.ProductTagSectionResponse
 import com.ninezero.features.commerce.toDisplayName
 import com.ninezero.features.commerce.toProductResponse
-import com.ninezero.features.commerce.withCurrentDeal
 import com.ninezero.features.notification.domain.NotificationSender
 import com.ninezero.features.social.data.FollowRepository
 import com.ninezero.features.subscription.data.SubscriptionPlanRepository
@@ -53,7 +52,7 @@ class ProductService(
 ) {
     private val logger = logger()
 
-    // =====  상품 생성 =====
+    // ===== 상품 생성 =====
 
     suspend fun createProduct(userId: Int, request: ProductRequest): ProductResponse {
         val name = request.name.trim()
@@ -87,11 +86,11 @@ class ProductService(
             val user = userRepository.findUserById(userId)
                 ?: throw UserNotFoundException(Errors.User.USER_NOT_FOUND)
 
-            if (user.role != UserRole.CREATOR && user.role != UserRole.ADMIN) {
+            if (!user.role.isCreatorOrAdmin) {
                 throw ForbiddenException(Errors.Commerce.Product.PRODUCT_REGISTRATION_PERMISSION_DENIED)
             }
 
-            // 유료 tier는 해당 tier 활성 플랜 필요, ADMIN은 면제
+            // 유료 tier는 그 등급 플랜 필요, ADMIN은 면제
             if (request.requiredTier != SubscriptionPlanTier.FREE && user.role == UserRole.CREATOR) {
                 if (!planRepository.existsActivePlanForTier(userId, request.requiredTier)) {
                     throw SubscriptionPlanRequiredException(
@@ -106,13 +105,13 @@ class ProductService(
 
             val createdProduct = productRepository.createProduct(
                 creatorId = userId,
-                name = name.trim(),
-                description = description.trim(),
+                name = name,
+                description = description,
                 price = price,
                 originalPrice = originalPrice,
                 stock = request.stock,
                 categoryId = request.categoryId,
-                brandName = brandName?.trim(),
+                brandName = brandName,
                 imageUrls = imageUrls,
                 detailContent = detailContent?.let { Json.encodeToString(it) },
                 tags = tags,
@@ -151,14 +150,14 @@ class ProductService(
                     )
                 }
             } catch (e: Exception) {
-                logger.error("새 상품 알림 전송 실패: productId=$productId, error=${e.message}", e)
+                logger.error("새 상품 알림 전송 실패: productId={}, error={}", productId, e.message, e)
             }
         }
 
         return response
     }
 
-    // =====  상품 조회 =====
+    // ===== 상품 조회 =====
 
     suspend fun getProductById(productId: Int, currentUserId: Int?): ProductResponse {
         val cacheKey = CacheKeys.product(productId, currentUserId)
@@ -196,9 +195,6 @@ class ProductService(
         return response
     }
 
-    private suspend fun findSectionTag(productId: Int) =
-        tagRepository.findSectionTagsByProducts(listOf(productId))[productId]?.toTagResponse()
-
     suspend fun getAllProducts(
         page: Int = 1,
         limit: Int = Constants.DEFAULT_PAGE_LIMIT,
@@ -229,7 +225,7 @@ class ProductService(
             val user = userRepository.findUserById(userId)
                 ?: throw UserNotFoundException(Errors.User.USER_INFO_NOT_FOUND)
 
-            if (user.role != UserRole.CREATOR && user.role != UserRole.ADMIN) {
+            if (!user.role.isCreatorOrAdmin) {
                 throw ForbiddenException(Errors.Commerce.Product.PRODUCT_PERMISSION_DENIED)
             }
 
@@ -277,225 +273,6 @@ class ProductService(
             val pagination = PaginationInfo(validPage, validLimit, total)
             createPagedResponse(productResponses, pagination)
         }
-    }
-
-    // =====  상품 수정 =====
-
-    suspend fun updateProduct(productId: Int, userId: Int, request: UpdateProductRequest): ProductResponse {
-        val name = request.name?.trim()
-        val description = request.description?.trim()
-        val brandName = request.brandName?.trim()
-
-        name?.let { CommerceValidation.validateProductName(it) }
-        description?.let { CommerceValidation.validateProductDescription(it) }
-
-        val price = request.price?.let { BigDecimal(it) }
-        // 정가는 null이면 유지, 빈 값이면 지움
-        val clearOriginalPrice = request.originalPrice?.isBlank() == true
-        val originalPrice = request.originalPrice?.takeIf { it.isNotBlank() }?.let { BigDecimal(it) }
-
-        price?.let {
-            CommerceValidation.validatePositivePrice(it)
-            CommerceValidation.validateMaxPrice(it)
-        }
-        originalPrice?.let { CommerceValidation.validateMaxPrice(it) }
-
-        request.stock?.let { CommerceValidation.validateStock(it) }
-
-        CommerceValidation.validateProductTags(request.tags)
-
-        if (request.status != null) {  // status는 별도 API로만 변경
-            throw InvalidInputException(Errors.Commerce.Product.PRODUCT_STATUS_UPDATE_VIA_STATUS_API_ONLY)
-        }
-
-        request.tagIds?.let { tagIds ->
-            if (request.sectionTagId != null && request.sectionTagId !in tagIds) {
-                throw InvalidTagException(Errors.Tag.SECTION_TAG_NOT_IN_SELECTED_TAGS)
-            }
-        }
-
-        val (response, removedImages) = query {
-            val product = requireOwnedProduct(productId, userId, Errors.Commerce.Product.PRODUCT_UPDATE_PERMISSION_DENIED)
-
-            // 한쪽만 바꿔도 저장값과 합쳐 정가 검증
-            if (price != null || request.originalPrice != null) {
-                val finalOriginalPrice = if (clearOriginalPrice) null else originalPrice ?: product.originalPrice
-                CommerceValidation.validateOriginalPrice(finalOriginalPrice, price ?: product.price)
-            }
-
-            // 활성 타임딜 중엔 판매가를 딜가 이하로 못 내림
-            if (price != null) {
-                val dealPrice = product.dealPrice
-                val dealEndAt = product.dealEndAt
-                if (dealPrice != null && dealEndAt != null && dealEndAt > nowUtc() && dealPrice >= price) {
-                    throw InvalidInputException(Errors.Commerce.Product.PRICE_BELOW_ACTIVE_DEAL)
-                }
-            }
-
-            // 교체로 빠진 이미지 스냅샷
-            val oldImageUrls = product.imageUrls.decodeJsonToList()
-            val oldDetailUrls = extractDetailContentImageUrls(product.detailContent)
-            val storedUrls = (oldImageUrls + oldDetailUrls).toSet()
-
-            // 저장된 주소는 유지·재배치, 새 이미지는 초안을 거둠
-            val imageUrls = request.images?.let { resolveImageRefs(userId, it, storedUrls) }
-            val detailContentJson = request.detailContent?.let { Json.encodeToString(resolveDetailImages(userId, it, storedUrls)) }
-            val finalImageUrls = imageUrls ?: oldImageUrls
-            val finalDetailUrls = detailContentJson?.let { extractDetailContentImageUrls(it) } ?: oldDetailUrls
-
-            val removed = ((oldImageUrls - finalImageUrls.toSet()) + (oldDetailUrls - finalDetailUrls.toSet()))
-                .filterNot { it in finalImageUrls || it in finalDetailUrls }
-
-            val user = userRepository.findUserById(userId)
-                ?: throw UserNotFoundException(Errors.User.USER_NOT_FOUND)
-
-            request.requiredTier?.let { newTier ->
-                // 유료 tier는 해당 tier 활성 플랜 필요, ADMIN은 면제
-                if (newTier != SubscriptionPlanTier.FREE && user.role == UserRole.CREATOR) {
-                    if (!planRepository.existsActivePlanForTier(userId, newTier)) {
-                        throw SubscriptionPlanRequiredException(
-                            Errors.Commerce.Product.PLAN_CREATE_REQUIRED.format(newTier.toDisplayName())
-                        )
-                    }
-                }
-            }
-
-            val updated = productRepository.updateProduct(
-                productId = productId,
-                name = name?.trim(),
-                description = description?.trim(),
-                price = price,
-                originalPrice = originalPrice,
-                stock = request.stock,
-                categoryId = request.categoryId,
-                brandName = brandName?.trim(),
-                imageUrls = imageUrls,
-                detailContent = detailContentJson,
-                tags = request.tags,
-                status = null,
-                requiredTier = request.requiredTier,
-                clearOriginalPrice = clearOriginalPrice
-            ) ?: throw ProductUpdateFailedException(Errors.Commerce.Product.PRODUCT_UPDATE_FAILED)
-
-            request.tagIds?.let { tagIds ->
-                requireOwnedTags(tagRepository, userId, tagIds, TagTargetType.PRODUCT)
-                tagRepository.attachTagsToProduct(
-                    productId = productId,
-                    tagIds = tagIds,
-                    sectionTagId = request.sectionTagId
-                )
-            }
-
-            val creatorSummary = user.toUserSummaryResponse()
-            // 내 상품 목록 항목과 같게 섹션 태그 포함
-            val sectionTag = tagRepository.findSectionTagsByProducts(listOf(productId))[productId]?.toTagResponse()
-
-            updated.toProductResponse(creatorSummary, sectionTag = sectionTag) to removed
-        }
-
-        // 교체로 빠진 이미지 파일 삭제
-        fileUploadService.deleteByUrls(removedImages)
-
-        invalidateProductCaches(productId, userId)
-
-        return response
-    }
-
-    // 판매 상태·타임딜
-    suspend fun toggleProductStatus(productId: Int, userId: Int): String {
-        val message = query {
-            val product = requireOwnedProduct(productId, userId, Errors.Commerce.Product.PRODUCT_STATUS_UPDATE_PERMISSION_DENIED)
-
-            // 해제 계정 판매 재개 방지
-            val user = userRepository.findUserById(userId)
-                ?: throw UserNotFoundException(Errors.User.USER_INFO_NOT_FOUND)
-            if (user.role != UserRole.CREATOR && user.role != UserRole.ADMIN) {
-                throw ForbiddenException(Errors.Commerce.Product.PRODUCT_PERMISSION_DENIED)
-            }
-
-            // 품절 상태는 재고로만 관리되므로 토글 불가
-            if (product.status == ProductStatus.SOLD_OUT) {
-                throw ProductSoldOutException(Errors.Commerce.Product.PRODUCT_SOLD_OUT_CANNOT_TOGGLE)
-            }
-
-            val newStatus = if (product.status == ProductStatus.ACTIVE) {
-                ProductStatus.DISCONTINUED
-            } else {
-                ProductStatus.ACTIVE
-            }
-
-            productRepository.updateProductStatus(productId, newStatus)
-
-            if (newStatus == ProductStatus.DISCONTINUED) {
-                Messages.Commerce.PRODUCT_DISCONTINUED
-            } else {
-                Messages.Commerce.PRODUCT_RESUMED
-            }
-        }
-
-        invalidateProductCaches(productId, userId)
-
-        return message
-    }
-
-    suspend fun setProductDeal(productId: Int, userId: Int, request: SetProductDealRequest): ProductResponse {
-        val dealPrice = request.dealPrice?.let { BigDecimal(it) }  // status와 독립적으로 동작
-        val startAt = request.startAt
-        val endAt = request.endAt
-        val isClear = dealPrice == null && startAt == null && endAt == null
-
-        val response = query {
-            val product = requireOwnedProduct(productId, userId, Errors.Commerce.Product.PRODUCT_DEAL_PERMISSION_DENIED)
-
-            if (!isClear) {
-                if (dealPrice == null || startAt == null || endAt == null) {
-                    throw InvalidInputException(Errors.Commerce.Product.INVALID_DEAL_FIELDS)
-                }
-                if (dealPrice <= BigDecimal.ZERO || dealPrice >= product.price) {
-                    throw InvalidPriceException(Errors.Commerce.Product.INVALID_DEAL_PRICE)
-                }
-                if (endAt <= startAt || endAt <= nowUtc()) {
-                    throw InvalidInputException(Errors.Commerce.Product.INVALID_DEAL_PERIOD)
-                }
-            }
-
-            val updated = productRepository.setProductDeal(
-                productId = productId,
-                dealPrice = dealPrice,
-                startAt = startAt,
-                endAt = endAt
-            ) ?: throw ProductUpdateFailedException(Errors.Commerce.Product.PRODUCT_UPDATE_FAILED)
-
-            val user = userRepository.findUserById(userId)
-                ?: throw UserNotFoundException(Errors.User.USER_NOT_FOUND)
-            updated.toProductResponse(user.toUserSummaryResponse())
-        }
-
-        invalidateProductCaches(productId, userId)
-
-        return response
-    }
-
-    // =====  상품 삭제 =====
-
-    suspend fun deleteProduct(productId: Int, userId: Int) {
-        val imageUrls = query {
-            val product = requireOwnedProduct(productId, userId, Errors.Commerce.Product.PRODUCT_DELETE_PERMISSION_DENIED)
-
-            val urls = product.imageUrls.decodeJsonToList()
-            val detailContentImageUrls = extractDetailContentImageUrls(product.detailContent)
-
-            val deleted = productRepository.deleteProduct(productId)
-            if (!deleted) {
-                throw ProductDeleteFailedException(Errors.Commerce.Product.PRODUCT_DELETE_FAILED)
-            }
-
-            urls + detailContentImageUrls
-        }
-
-        fileUploadService.deleteByUrls(imageUrls)
-
-        invalidateProductCaches(productId, userId)
     }
 
     // 인기·섹션·연관 상품
@@ -719,6 +496,9 @@ class ProductService(
         return response
     }
 
+    private suspend fun findSectionTag(productId: Int) =
+        tagRepository.findSectionTagsByProducts(listOf(productId))[productId]?.toTagResponse()
+
     /** 작성자·접근 여부를 붙인 상품 응답, 작성자가 없으면 오류 */
     private suspend fun buildProductResponses(products: List<ProductDao>, currentUserId: Int?): List<ProductResponse> {
         val userMap = userRepository.findUsersByIds(products.map { it.creatorId }.distinct()).associateBy { it.id.value }
@@ -732,7 +512,226 @@ class ProductService(
         }
     }
 
-    // =====  공통 보조 =====
+    // ===== 상품 수정 =====
+
+    suspend fun updateProduct(productId: Int, userId: Int, request: UpdateProductRequest): ProductResponse {
+        val name = request.name?.trim()
+        val description = request.description?.trim()
+        val brandName = request.brandName?.trim()
+
+        name?.let { CommerceValidation.validateProductName(it) }
+        description?.let { CommerceValidation.validateProductDescription(it) }
+
+        val price = request.price?.let { BigDecimal(it) }
+        // 정가는 null이면 유지, 빈 값이면 지움
+        val clearOriginalPrice = request.originalPrice?.isBlank() == true
+        val originalPrice = request.originalPrice?.takeIf { it.isNotBlank() }?.let { BigDecimal(it) }
+
+        price?.let {
+            CommerceValidation.validatePositivePrice(it)
+            CommerceValidation.validateMaxPrice(it)
+        }
+        originalPrice?.let { CommerceValidation.validateMaxPrice(it) }
+
+        request.stock?.let { CommerceValidation.validateStock(it) }
+
+        CommerceValidation.validateProductTags(request.tags)
+
+        if (request.status != null) {  // status는 별도 API로만 변경
+            throw InvalidInputException(Errors.Commerce.Product.PRODUCT_STATUS_UPDATE_VIA_STATUS_API_ONLY)
+        }
+
+        request.tagIds?.let { tagIds ->
+            if (request.sectionTagId != null && request.sectionTagId !in tagIds) {
+                throw InvalidTagException(Errors.Tag.SECTION_TAG_NOT_IN_SELECTED_TAGS)
+            }
+        }
+
+        val (response, removedImages) = query {
+            val product = requireOwnedProduct(productId, userId, Errors.Commerce.Product.PRODUCT_UPDATE_PERMISSION_DENIED)
+
+            // 한쪽만 바꿔도 저장값과 합쳐 정가 검증
+            if (price != null || request.originalPrice != null) {
+                val finalOriginalPrice = if (clearOriginalPrice) null else originalPrice ?: product.originalPrice
+                CommerceValidation.validateOriginalPrice(finalOriginalPrice, price ?: product.price)
+            }
+
+            // 활성 타임딜 중엔 판매가를 딜가 이하로 못 내림
+            if (price != null) {
+                val dealPrice = product.dealPrice
+                val dealEndAt = product.dealEndAt
+                if (dealPrice != null && dealEndAt != null && dealEndAt > nowUtc() && dealPrice >= price) {
+                    throw InvalidInputException(Errors.Commerce.Product.PRICE_BELOW_ACTIVE_DEAL)
+                }
+            }
+
+            // 교체로 빠진 이미지 스냅샷
+            val oldImageUrls = product.imageUrls.decodeJsonToList()
+            val oldDetailUrls = extractDetailContentImageUrls(product.detailContent)
+            val storedUrls = (oldImageUrls + oldDetailUrls).toSet()
+
+            // 저장된 주소는 유지·재배치, 새 이미지는 초안을 거둠
+            val imageUrls = request.images?.let { resolveImageRefs(userId, it, storedUrls) }
+            val detailContentJson = request.detailContent?.let { Json.encodeToString(resolveDetailImages(userId, it, storedUrls)) }
+            val finalImageUrls = imageUrls ?: oldImageUrls
+            val finalDetailUrls = detailContentJson?.let { extractDetailContentImageUrls(it) } ?: oldDetailUrls
+
+            val removed = ((oldImageUrls - finalImageUrls.toSet()) + (oldDetailUrls - finalDetailUrls.toSet()))
+                .filterNot { it in finalImageUrls || it in finalDetailUrls }
+
+            val user = userRepository.findUserById(userId)
+                ?: throw UserNotFoundException(Errors.User.USER_NOT_FOUND)
+
+            request.requiredTier?.let { newTier ->
+                // 유료 tier는 그 등급 플랜 필요, ADMIN은 면제
+                if (newTier != SubscriptionPlanTier.FREE && user.role == UserRole.CREATOR) {
+                    if (!planRepository.existsActivePlanForTier(userId, newTier)) {
+                        throw SubscriptionPlanRequiredException(
+                            Errors.Commerce.Product.PLAN_CREATE_REQUIRED.format(newTier.toDisplayName())
+                        )
+                    }
+                }
+            }
+
+            val updated = productRepository.updateProduct(
+                productId = productId,
+                name = name,
+                description = description,
+                price = price,
+                originalPrice = originalPrice,
+                stock = request.stock,
+                categoryId = request.categoryId,
+                brandName = brandName,
+                imageUrls = imageUrls,
+                detailContent = detailContentJson,
+                tags = request.tags,
+                status = null,
+                requiredTier = request.requiredTier,
+                clearOriginalPrice = clearOriginalPrice
+            ) ?: throw ProductUpdateFailedException(Errors.Commerce.Product.PRODUCT_UPDATE_FAILED)
+
+            request.tagIds?.let { tagIds ->
+                requireOwnedTags(tagRepository, userId, tagIds, TagTargetType.PRODUCT)
+                tagRepository.attachTagsToProduct(
+                    productId = productId,
+                    tagIds = tagIds,
+                    sectionTagId = request.sectionTagId
+                )
+            }
+
+            val creatorSummary = user.toUserSummaryResponse()
+            // 내 상품 목록 항목과 같게 섹션 태그 포함
+            val sectionTag = tagRepository.findSectionTagsByProducts(listOf(productId))[productId]?.toTagResponse()
+
+            updated.toProductResponse(creatorSummary, sectionTag = sectionTag) to removed
+        }
+
+        // 교체로 빠진 이미지 파일 삭제
+        fileUploadService.deleteByUrls(removedImages)
+
+        invalidateProductCaches(productId, userId)
+
+        return response
+    }
+
+    // 판매 상태·타임딜
+    suspend fun toggleProductStatus(productId: Int, userId: Int): String {
+        val message = query {
+            val product = requireOwnedProduct(productId, userId, Errors.Commerce.Product.PRODUCT_STATUS_UPDATE_PERMISSION_DENIED)
+
+            // 해제 계정 판매 재개 방지
+            val user = userRepository.findUserById(userId)
+                ?: throw UserNotFoundException(Errors.User.USER_INFO_NOT_FOUND)
+            if (!user.role.isCreatorOrAdmin) {
+                throw ForbiddenException(Errors.Commerce.Product.PRODUCT_PERMISSION_DENIED)
+            }
+
+            // 품절 상태는 재고로만 관리되므로 토글 불가
+            if (product.status == ProductStatus.SOLD_OUT) {
+                throw ProductSoldOutException(Errors.Commerce.Product.PRODUCT_SOLD_OUT_CANNOT_TOGGLE)
+            }
+
+            val newStatus = if (product.status == ProductStatus.ACTIVE) {
+                ProductStatus.DISCONTINUED
+            } else {
+                ProductStatus.ACTIVE
+            }
+
+            productRepository.updateProductStatus(productId, newStatus)
+
+            if (newStatus == ProductStatus.DISCONTINUED) {
+                Messages.Commerce.PRODUCT_DISCONTINUED
+            } else {
+                Messages.Commerce.PRODUCT_RESUMED
+            }
+        }
+
+        invalidateProductCaches(productId, userId)
+
+        return message
+    }
+
+    suspend fun setProductDeal(productId: Int, userId: Int, request: SetProductDealRequest): ProductResponse {
+        val dealPrice = request.dealPrice?.let { BigDecimal(it) }  // status와 독립적으로 동작
+        val startAt = request.startAt
+        val endAt = request.endAt
+        val isClear = dealPrice == null && startAt == null && endAt == null
+
+        val response = query {
+            val product = requireOwnedProduct(productId, userId, Errors.Commerce.Product.PRODUCT_DEAL_PERMISSION_DENIED)
+
+            if (!isClear) {
+                if (dealPrice == null || startAt == null || endAt == null) {
+                    throw InvalidInputException(Errors.Commerce.Product.INVALID_DEAL_FIELDS)
+                }
+                if (dealPrice <= BigDecimal.ZERO || dealPrice >= product.price) {
+                    throw InvalidPriceException(Errors.Commerce.Product.INVALID_DEAL_PRICE)
+                }
+                if (endAt <= startAt || endAt <= nowUtc()) {
+                    throw InvalidInputException(Errors.Commerce.Product.INVALID_DEAL_PERIOD)
+                }
+            }
+
+            val updated = productRepository.setProductDeal(
+                productId = productId,
+                dealPrice = dealPrice,
+                startAt = startAt,
+                endAt = endAt
+            ) ?: throw ProductUpdateFailedException(Errors.Commerce.Product.PRODUCT_UPDATE_FAILED)
+
+            val user = userRepository.findUserById(userId)
+                ?: throw UserNotFoundException(Errors.User.USER_NOT_FOUND)
+            updated.toProductResponse(user.toUserSummaryResponse())
+        }
+
+        invalidateProductCaches(productId, userId)
+
+        return response
+    }
+
+    // ===== 상품 삭제 =====
+
+    suspend fun deleteProduct(productId: Int, userId: Int) {
+        val imageUrls = query {
+            val product = requireOwnedProduct(productId, userId, Errors.Commerce.Product.PRODUCT_DELETE_PERMISSION_DENIED)
+
+            val urls = product.imageUrls.decodeJsonToList()
+            val detailContentImageUrls = extractDetailContentImageUrls(product.detailContent)
+
+            val deleted = productRepository.deleteProduct(productId)
+            if (!deleted) {
+                throw ProductDeleteFailedException(Errors.Commerce.Product.PRODUCT_DELETE_FAILED)
+            }
+
+            urls + detailContentImageUrls
+        }
+
+        fileUploadService.deleteByUrls(imageUrls)
+
+        invalidateProductCaches(productId, userId)
+    }
+
+    // ===== 공통 보조 =====
 
     private suspend fun requireOwnedProduct(productId: Int, userId: Int, errorMessage: String): ProductDao {
         val product = productRepository.findProductById(productId)
@@ -762,11 +761,12 @@ class ProductService(
         }
         CommerceValidation.validateProductImageCount(sources.size)
 
-        val drafts = ArrayDeque(mediaDraftService.claimInTransaction(userId, MediaDraftTargetType.PRODUCT, sources.mapNotNull { (_, draftId) -> draftId }))
+        val draftIds = sources.mapNotNull { (_, draftId) -> draftId }
+        val drafts = ArrayDeque(mediaDraftService.claimInTransaction(userId, MediaDraftTargetType.PRODUCT, draftIds))
         return sources.map { (url, _) -> url ?: drafts.removeFirst().url }.normalizeProductImages()
     }
 
-    /** 상세 본문의 이미지 블록을 채움, 저장된 주소는 유지하고 초안은 거둠 */
+    /** 상세 이미지 블록 채움, 저장된 주소는 유지 */
     private suspend fun resolveDetailImages(
         userId: Int,
         blocks: List<DetailContentBlock>,
@@ -786,7 +786,8 @@ class ProductService(
             throw InvalidInputException(Errors.Commerce.Product.PRODUCT_DETAIL_CONTENT_IMAGES_COUNT_EXCEEDED)
         }
 
-        val drafts = ArrayDeque(mediaDraftService.claimInTransaction(userId, MediaDraftTargetType.PRODUCT, imageBlocks.mapNotNull { it.draftId }))
+        val draftIds = imageBlocks.mapNotNull { it.draftId }
+        val drafts = ArrayDeque(mediaDraftService.claimInTransaction(userId, MediaDraftTargetType.PRODUCT, draftIds))
         return blocks.map { block ->
             if (block.type == "image" && block.draftId != null) {
                 val draft = drafts.removeFirst()

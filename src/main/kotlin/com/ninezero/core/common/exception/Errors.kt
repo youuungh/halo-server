@@ -14,7 +14,7 @@ object Errors {
         const val ADMIN_ONLY = "관리자 권한이 필요합니다."
         const val CREATOR_OR_ADMIN_ONLY = "크리에이터 또는 관리자만 가능합니다."
 
-        // 일반 에러
+        // 일반 오류
         const val INTERNAL_ERROR = "서버 오류가 발생했습니다."
         const val NOT_FOUND = "요청한 리소스를 찾을 수 없습니다."
         const val INVALID_REQUEST = "잘못된 요청 형식입니다."
@@ -22,7 +22,7 @@ object Errors {
         const val INVALID_STATE = "처리할 수 없는 상태입니다."
         const val ALREADY_EXISTS = "이미 처리된 요청입니다."
 
-        // ID 및 형식 검증 에러
+        // ID 및 형식 검증 오류
         const val INVALID_ID = "유효하지 않은 ID입니다."
         const val INVALID_CREATOR_ID = "유효하지 않은 크리에이터 ID입니다."
         const val INVALID_CLIENT_REQUEST_ID = "유효하지 않은 요청 식별자입니다."
@@ -43,9 +43,9 @@ object Errors {
         const val IMAGE_VALIDATION_FAILED = "유효하지 않은 이미지 파일이 포함되어 있습니다. (최대 ${Constants.FileSize.MEDIA_MB}MB, JPEG/PNG/GIF/WEBP만 가능)"
         const val IMAGE_LIMIT_EXCEEDED = "이미지는 최대 ${Constants.Chat.MAX_MEDIA_PER_MESSAGE}개까지 업로드 가능합니다."
 
-        // 비디오 검증
-        const val VIDEO_SIZE_EXCEEDED = "비디오 파일은 최대 ${Constants.FileSize.CHAT_VIDEO_MB}MB까지 업로드 가능합니다."
-        const val VIDEO_UNSUPPORTED_FORMAT = "지원하지 않는 비디오 형식입니다."
+        // 동영상 검증
+        const val VIDEO_SIZE_EXCEEDED = "동영상 파일은 최대 ${Constants.FileSize.CHAT_VIDEO_MB}MB까지 업로드 가능합니다."
+        const val VIDEO_UNSUPPORTED_FORMAT = "지원하지 않는 동영상 형식입니다."
 
         // 파일 검증
         const val FILE_SIZE_EXCEEDED = "파일은 최대 ${Constants.FileSize.CHAT_FILE_MB}MB까지 업로드 가능합니다."
@@ -72,7 +72,7 @@ object Errors {
 
         // 미디어 검증
         const val INVALID_MEDIA_FILE = "유효하지 않은 미디어 파일입니다."
-        const val MEDIA_VALIDATION_FAILED = "유효하지 않은 미디어 파일입니다. (최대 ${Constants.FileSize.MEDIA_MB}MB, 이미지: JPEG/PNG/GIF/WEBP, 비디오: MP4/MOV/AVI)"
+        const val MEDIA_VALIDATION_FAILED = "유효하지 않은 미디어 파일입니다. (최대 ${Constants.FileSize.MEDIA_MB}MB, 이미지: JPEG/PNG/GIF/WEBP, 동영상: MP4/MOV/AVI)"
     }
 
     object User {

@@ -12,6 +12,7 @@ import com.ninezero.core.common.exception.NotFoundException
 import com.ninezero.core.common.util.logger
 import com.ninezero.core.common.util.nowUtc
 import com.ninezero.core.common.util.query
+import com.ninezero.core.common.util.utcFromNow
 import com.ninezero.core.database.entities.upload.MediaDraftDao
 import com.ninezero.core.storage.FileUploadService
 import com.ninezero.core.storage.ImageProcessingService
@@ -28,9 +29,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.datetime.LocalDateTime
-import kotlinx.datetime.TimeZone
-import kotlinx.datetime.toLocalDateTime
-import kotlin.time.Clock
 import kotlin.time.Duration.Companion.hours
 
 class MediaDraftService(
@@ -42,7 +40,15 @@ class MediaDraftService(
     private val coroutineScope: CoroutineScope
 ) {
     private val logger = logger()
+
     private val videoProcessing = Semaphore(VIDEO_PROCESSING_PARALLELISM)
+
+    private companion object {
+        val DRAFT_TTL = 2.hours
+        val CLEANUP_GRACE = 1.hours
+        const val CLEANUP_BATCH = 500
+        const val VIDEO_PROCESSING_PARALLELISM = 2  // ffmpeg 디스패처와 같은 수
+    }
 
     /** 초안 한 건의 값, 게시 시 미디어 행으로 복사 */
     data class DraftMedia(
@@ -158,7 +164,7 @@ class MediaDraftService(
 
     /** 만료된 초안의 파일과 행 삭제 */
     suspend fun cleanupExpired(): Int {
-        val cutoff = (Clock.System.now() - CLEANUP_GRACE).toLocalDateTime(TimeZone.UTC)  // 게시 도중인 초안의 파일을 지우지 않는 유예
+        val cutoff = utcFromNow(-CLEANUP_GRACE)  // 게시 도중인 초안의 파일을 지우지 않는 유예
         var cleaned = 0
 
         while (true) {
@@ -190,7 +196,9 @@ class MediaDraftService(
             width = dimensions?.first,
             height = dimensions?.second,
             durationMs = null,
-            thumbnailUrl = display?.let { runCatching { fileUploadService.uploadDraftThumbnail(targetType.bucket, userId, it) }.getOrNull() },
+            thumbnailUrl = display?.let {
+                runCatching { fileUploadService.uploadDraftThumbnail(targetType.bucket, userId, it) }.getOrNull()
+            },
             previewUrl = preview?.let { runCatching { fileUploadService.uploadDraftPreview(targetType.bucket, userId, it) }.getOrNull() }
         )
     }
@@ -222,13 +230,20 @@ class MediaDraftService(
             width = video.metadata.width,
             height = video.metadata.height,
             durationMs = video.metadata.durationMs,
-            thumbnailUrl = video.thumbnail?.let { runCatching { fileUploadService.uploadDraftThumbnail(targetType.bucket, userId, it) }.getOrNull() },
+            thumbnailUrl = video.thumbnail?.let {
+                runCatching { fileUploadService.uploadDraftThumbnail(targetType.bucket, userId, it) }.getOrNull()
+            },
             previewUrl = preview?.let { runCatching { fileUploadService.uploadDraftPreview(targetType.bucket, userId, it) }.getOrNull() }
         )
     }
 
     /** 가공을 마치면 READY, 실패하면 FAILED */
-    private fun launchVideoProcessing(draftId: Int, userId: Int, targetType: MediaDraftTargetType, upload: MediaUploadService.VerifiedUpload) {
+    private fun launchVideoProcessing(
+        draftId: Int,
+        userId: Int,
+        targetType: MediaDraftTargetType,
+        upload: MediaUploadService.VerifiedUpload
+    ) {
         coroutineScope.launch {
             val media = try {
                 videoProcessing.withPermit { prepareVideo(userId, targetType, upload) }
@@ -244,7 +259,12 @@ class MediaDraftService(
         }
     }
 
-    private suspend fun saveDraft(userId: Int, targetType: MediaDraftTargetType, media: DraftMedia, expiresAt: LocalDateTime): MediaDraftDao =
+    private suspend fun saveDraft(
+        userId: Int,
+        targetType: MediaDraftTargetType,
+        media: DraftMedia,
+        expiresAt: LocalDateTime
+    ): MediaDraftDao =
         mediaDraftRepository.createDraft(
             userId = userId,
             targetType = targetType,
@@ -269,14 +289,7 @@ class MediaDraftService(
         previewUrl = previewUrl
     )
 
-    private fun draftExpiresAt(): LocalDateTime = (Clock.System.now() + DRAFT_TTL).toLocalDateTime(TimeZone.UTC)
-
-    private companion object {
-        val DRAFT_TTL = 2.hours
-        val CLEANUP_GRACE = 1.hours
-        const val CLEANUP_BATCH = 500
-        const val VIDEO_PROCESSING_PARALLELISM = 2  // ffmpeg 디스패처와 같은 수
-    }
+    private fun draftExpiresAt(): LocalDateTime = utcFromNow(DRAFT_TTL)
 }
 
 private val MediaDraftTargetType.bucket: String

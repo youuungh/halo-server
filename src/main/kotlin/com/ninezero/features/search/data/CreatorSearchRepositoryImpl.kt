@@ -3,6 +3,7 @@ package com.ninezero.features.search.data
 import com.ninezero.core.common.config.UserRole
 import com.ninezero.core.common.util.containsLikePattern
 import com.ninezero.core.common.util.ilike
+import com.ninezero.core.common.util.searchRank
 import com.ninezero.core.common.util.toOffset
 import com.ninezero.core.database.entities.social.FollowTable
 import com.ninezero.core.database.entities.user.UserDao
@@ -16,23 +17,6 @@ import org.jetbrains.exposed.v1.dao.with
 import org.jetbrains.exposed.v1.jdbc.*
 
 class CreatorSearchRepositoryImpl : CreatorSearchRepository {
-
-    /** 크리에이터 검색 공통 조건 */
-    private fun buildKeywordCondition(keyword: String, excludeUserIds: Set<Int>): Op<Boolean> {
-        val pattern = containsLikePattern(keyword)
-        val displayNameMatches = UserProfileTable.select(UserProfileTable.userId)
-            .where { UserProfileTable.displayName ilike pattern }
-        var condition: Op<Boolean> = (UserTable.role eq UserRole.CREATOR) and
-                (UserTable.isActive eq true) and
-                ((UserTable.username ilike pattern) or (UserTable.id inSubQuery displayNameMatches))
-
-        if (excludeUserIds.isNotEmpty()) {
-            condition = condition and (UserTable.id notInList excludeUserIds)
-        }
-
-        return condition
-    }
-
     /** 크리에이터 검색 */
     override suspend fun findCreatorsByKeyword(
         keyword: String,
@@ -41,7 +25,11 @@ class CreatorSearchRepositoryImpl : CreatorSearchRepository {
         excludeUserIds: Set<Int>
     ): List<UserDao> {
         return UserDao.find { buildKeywordCondition(keyword, excludeUserIds) }
-            .orderBy(UserTable.createdAt to SortOrder.DESC, UserTable.id to SortOrder.DESC)  // 최신 가입순
+            .orderBy(
+                searchRank(keyword, ::nameMatches) to SortOrder.ASC,
+                UserTable.createdAt to SortOrder.DESC,
+                UserTable.id to SortOrder.DESC
+            )
             .limit(limit).offset(page.toOffset(limit))
             .with(UserDao::profile)
             .toList()
@@ -79,5 +67,25 @@ class CreatorSearchRepositoryImpl : CreatorSearchRepository {
     /** 크리에이터 검색 결과 수 */
     override suspend fun countCreatorsByKeyword(keyword: String, excludeUserIds: Set<Int>): Long {
         return UserDao.find { buildKeywordCondition(keyword, excludeUserIds) }.count()
+    }
+
+    /** 아이디 또는 닉네임이 패턴과 일치 */
+    private fun nameMatches(pattern: LikePattern): Op<Boolean> {
+        val displayNameMatches = UserProfileTable.select(UserProfileTable.userId)
+            .where { UserProfileTable.displayName ilike pattern }
+        return (UserTable.username ilike pattern) or (UserTable.id inSubQuery displayNameMatches)
+    }
+
+    /** 크리에이터 검색 공통 조건 */
+    private fun buildKeywordCondition(keyword: String, excludeUserIds: Set<Int>): Op<Boolean> {
+        var condition: Op<Boolean> = (UserTable.role eq UserRole.CREATOR) and
+                (UserTable.isActive eq true) and
+                nameMatches(containsLikePattern(keyword))
+
+        if (excludeUserIds.isNotEmpty()) {
+            condition = condition and (UserTable.id notInList excludeUserIds)
+        }
+
+        return condition
     }
 }

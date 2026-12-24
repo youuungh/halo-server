@@ -9,7 +9,6 @@ import com.ninezero.core.common.config.LikeType
 import com.ninezero.core.common.config.MediaDraftTargetType
 import com.ninezero.core.common.config.PostContextType
 import com.ninezero.core.common.config.PostType
-import com.ninezero.core.common.config.UserRole
 import com.ninezero.core.common.exception.CreatorOnlyException
 import com.ninezero.core.common.exception.Errors
 import com.ninezero.core.common.exception.ForbiddenException
@@ -62,7 +61,7 @@ class CommunityService(
     private val cacheService: CacheService,
     private val coroutineScope: CoroutineScope
 ) {
-    // =====  커뮤니티 글 생성·수정·삭제 =====
+    // ===== 커뮤니티 글 생성·수정·삭제 =====
 
     suspend fun createCommunityPost(
         userId: Int,
@@ -87,12 +86,12 @@ class CommunityService(
             // 주인이 크리에이터 아니면 닫힌 커뮤니티
             val owner = userRepository.findUserById(creatorId)
                 ?: throw NotFoundException(Errors.Social.Community.COMMUNITY_NOT_AVAILABLE)
-            if (owner.role != UserRole.CREATOR && owner.role != UserRole.ADMIN) {
+            if (!owner.role.isCreatorOrAdmin) {
                 throw NotFoundException(Errors.Social.Community.COMMUNITY_NOT_AVAILABLE)
             }
 
             val isCreator = userId == creatorId &&
-                    (user.role == UserRole.CREATOR || user.role == UserRole.ADMIN)
+                    user.role.isCreatorOrAdmin
             val isFollower = followRepository.isFollowing(userId, creatorId)
 
             if (!isCreator && !isFollower) {  // 팔로워·크리에이터만
@@ -155,7 +154,12 @@ class CommunityService(
             val isBookmarked = bookmarkRepository.isBookmarked(userId, BookmarkTargetType.POST, updatedPost.id.value)
             val mediaItems = batchLoadPostMediaItems(listOf(updatedPost.id.value))[updatedPost.id.value] ?: emptyList()
 
-            val postResponse = updatedPost.toPostResponse(author = author, isLiked = isLiked, isBookmarked = isBookmarked, mediaItems = mediaItems)
+            val postResponse = updatedPost.toPostResponse(
+                author = author,
+                isLiked = isLiked,
+                isBookmarked = isBookmarked,
+                mediaItems = mediaItems
+            )
             postResponse to post.communityCreatorId
         }
 
@@ -176,9 +180,9 @@ class CommunityService(
 
             val isAuthor = post.userId == userId
             val isCreator = post.creatorId == userId &&
-                    (user.role == UserRole.CREATOR || user.role == UserRole.ADMIN)
+                    user.role.isCreatorOrAdmin
 
-            if (!isAuthor && !isCreator) {  // 작성자·크리에이터·관리자만
+            if (!isAuthor && !isCreator) {  // 작성자·커뮤니티 크리에이터만
                 throw ForbiddenException(Errors.Social.Post.POST_DELETE_PERMISSION_DENIED)
             }
 
@@ -200,7 +204,7 @@ class CommunityService(
         cacheService.invalidatePostCaches(postId, authorId, communityCreatorId = targetCreatorId)  // 크리에이터가 지워도 글 수는 작성자 프로필
     }
 
-    // =====  커뮤니티 글 조회 =====
+    // ===== 커뮤니티 글 조회 =====
 
     suspend fun getCommunityPosts(
         creatorId: Int,
@@ -234,7 +238,7 @@ class CommunityService(
                 emptySet()
             }
 
-            // 차단 글은 쿼리에서 제외하고 페이지 채움, 관심없음은 피드에서만
+            // 차단 글은 쿼리에서 제외, 관심없음은 피드에서만
             val (communityPosts, nextCursor) = postRepository.findCommunityPosts(
                 creatorId = creatorId,
                 cursor = pageCursor,
@@ -276,19 +280,35 @@ class CommunityService(
             val postMediaMap = batchLoadPostMediaItems(allPosts.map { it.id.value })
 
             val pinnedPostResponses = pinnedPosts.mapNotNull { post ->
-                val author = userMap[post.userId]?.toUserSummaryResponse(isFollowing = followStatusMap[post.userId]) ?: return@mapNotNull null
+                val author = userMap[post.userId]
+                    ?.toUserSummaryResponse(isFollowing = followStatusMap[post.userId])
+                    ?: return@mapNotNull null
                 val isLiked = likeStatusMap[post.id.value] ?: false
                 val isBookmarked = bookmarkStatusMap[post.id.value] ?: false
                 val canAccess = accessMap[post.id.value] ?: false
-                post.toPostResponse(author = author, isLiked = isLiked, isBookmarked = isBookmarked, canAccess = canAccess, mediaItems = postMediaMap[post.id.value] ?: emptyList())
+                post.toPostResponse(
+                    author = author,
+                    isLiked = isLiked,
+                    isBookmarked = isBookmarked,
+                    canAccess = canAccess,
+                    mediaItems = postMediaMap[post.id.value] ?: emptyList()
+                )
             }
 
             val communityPostResponses = communityPosts.mapNotNull { post ->
-                val author = userMap[post.userId]?.toUserSummaryResponse(isFollowing = followStatusMap[post.userId]) ?: return@mapNotNull null
+                val author = userMap[post.userId]
+                    ?.toUserSummaryResponse(isFollowing = followStatusMap[post.userId])
+                    ?: return@mapNotNull null
                 val isLiked = likeStatusMap[post.id.value] ?: false
                 val isBookmarked = bookmarkStatusMap[post.id.value] ?: false
                 val canAccess = accessMap[post.id.value] ?: false
-                post.toPostResponse(author = author, isLiked = isLiked, isBookmarked = isBookmarked, canAccess = canAccess, mediaItems = postMediaMap[post.id.value] ?: emptyList())
+                post.toPostResponse(
+                    author = author,
+                    isLiked = isLiked,
+                    isBookmarked = isBookmarked,
+                    canAccess = canAccess,
+                    mediaItems = postMediaMap[post.id.value] ?: emptyList()
+                )
             }
 
             CommunityResponse(
@@ -302,12 +322,12 @@ class CommunityService(
         return response
     }
 
-    // =====  공지 고정 =====
+    // ===== 공지 고정 =====
 
     suspend fun togglePinCommunityPost(postId: Int, creatorId: Int): PinToggleResponse {
         val isPinned = query {
             val user = userRepository.findUserById(creatorId)
-            if (user?.role != UserRole.CREATOR && user?.role != UserRole.ADMIN) {
+            if (user?.role?.isCreatorOrAdmin != true) {
                 throw CreatorOnlyException(Errors.Social.Pin.ONLY_CREATOR_CAN_PIN)
             }
 
@@ -345,7 +365,7 @@ class CommunityService(
         return PinToggleResponse(isPinned = isPinned)
     }
 
-    // =====  커뮤니티 미디어 =====
+    // ===== 커뮤니티 미디어 =====
 
     suspend fun updateCommunityWithMedia(
         postId: Int,

@@ -13,7 +13,6 @@ import org.jetbrains.exposed.v1.jdbc.selectAll
 import org.jetbrains.exposed.v1.jdbc.update
 
 class BlockedUserRepositoryImpl : BlockedUserRepository {
-
     /** 차단 생성 또는 재활성화 */
     override suspend fun createBlock(userId: Int, blockedUserId: Int): BlockedUserDao? {
         val existingBlock = BlockedUserDao.find {
@@ -32,28 +31,6 @@ class BlockedUserRepositoryImpl : BlockedUserRepository {
                 existingBlock
             }
             else -> null  // 이미 차단됨
-        }
-    }
-
-    /** 차단 해제 */
-    override suspend fun deleteBlock(userId: Int, blockedUserId: Int): Boolean {
-        val block = BlockedUserDao.find {
-            (BlockedUserTable.userId eq userId) and
-                    (BlockedUserTable.blockedUserId eq blockedUserId) and
-                    (BlockedUserTable.isActive eq true)
-        }.firstOrNull() ?: return false
-
-        block.isActive = false
-        return true
-    }
-
-    /** 탈퇴 정리용 차단 양방향 비활성화 */
-    override suspend fun deleteAllInvolvingUser(userId: Int): Int {
-        return BlockedUserTable.update({
-            ((BlockedUserTable.userId eq userId) or (BlockedUserTable.blockedUserId eq userId)) and
-                    (BlockedUserTable.isActive eq true)
-        }) {
-            it[isActive] = false  // 상대 차단 목록에서도 소멸
         }
     }
 
@@ -76,7 +53,7 @@ class BlockedUserRepositoryImpl : BlockedUserRepository {
         }.empty()
     }
 
-    /** 차단 관계 유저 ID 집합 조회 */
+    /** 차단 관계 사용자 ID 집합 조회 */
     override suspend fun findBlockRelatedUserIds(userId: Int): Set<Int> {
         return BlockedUserTable.selectAll()
             .where {
@@ -119,5 +96,27 @@ class BlockedUserRepositoryImpl : BlockedUserRepository {
             .orderBy(BlockedUserTable.createdAt to SortOrder.DESC, BlockedUserTable.id to SortOrder.DESC)  // 최신순
             .limit(limit)
             .toList()
+    }
+
+    /** 차단 해제 */
+    override suspend fun deleteBlock(userId: Int, blockedUserId: Int): Boolean {
+        val block = BlockedUserDao.find {
+            (BlockedUserTable.userId eq userId) and
+                    (BlockedUserTable.blockedUserId eq blockedUserId) and
+                    (BlockedUserTable.isActive eq true)
+        }.firstOrNull() ?: return false
+
+        block.isActive = false
+        return true
+    }
+
+    /** 탈퇴 정리용 차단 양방향 비활성화 */
+    override suspend fun deleteAllInvolvingUser(userId: Int): Int {
+        return BlockedUserTable.update({
+            ((BlockedUserTable.userId eq userId) or (BlockedUserTable.blockedUserId eq userId)) and
+                    (BlockedUserTable.isActive eq true)
+        }) {
+            it[isActive] = false  // 상대 차단 목록에서도 소멸
+        }
     }
 }

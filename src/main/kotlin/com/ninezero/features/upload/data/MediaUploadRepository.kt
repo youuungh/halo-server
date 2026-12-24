@@ -6,7 +6,7 @@ import kotlinx.datetime.LocalDateTime
 
 interface MediaUploadRepository {
 
-    // 업로드 기록 생성·삭제
+    // 업로드 기록 생성
     suspend fun createUpload(
         userId: Int,
         purpose: UploadPurpose,
@@ -17,8 +17,6 @@ interface MediaUploadRepository {
         declaredSize: Long,
         expiresAt: LocalDateTime
     ): MediaUploadDao
-    suspend fun deleteUploads(ids: Collection<Int>): Int
-    suspend fun deleteConsumedUploadsBefore(before: LocalDateTime): Int
 
     // 업로드 기록 조회
     suspend fun findUploadById(id: Int): MediaUploadDao?
@@ -27,4 +25,8 @@ interface MediaUploadRepository {
 
     // 업로드 상태 수정
     suspend fun markConsumed(id: Int, consumedAt: LocalDateTime)
+
+    // 업로드 기록 삭제
+    suspend fun deleteUploads(ids: Collection<Int>): Int
+    suspend fun deleteConsumedUploadsBefore(before: LocalDateTime): Int
 }

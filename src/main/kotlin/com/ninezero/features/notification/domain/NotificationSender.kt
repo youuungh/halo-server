@@ -11,6 +11,7 @@ import com.ninezero.core.common.exception.NotFoundException
 import com.ninezero.core.common.util.decodeJsonToList
 import com.ninezero.core.common.util.nowUtc
 import com.ninezero.core.common.util.query
+import com.ninezero.core.database.entities.chat.ChatRoomDao
 import com.ninezero.core.database.entities.notification.NotificationPreferenceDao
 import com.ninezero.core.database.entities.social.PostMediaDao
 import com.ninezero.core.database.entities.social.PostMediaTable
@@ -18,6 +19,7 @@ import com.ninezero.core.fcm.FcmService
 import com.ninezero.core.websocket.RealtimeFrame
 import com.ninezero.core.websocket.RealtimeFrameType
 import com.ninezero.core.websocket.WebSocketManager
+import com.ninezero.features.chat.isMutedBy
 import com.ninezero.features.commerce.data.ProductRepository
 import com.ninezero.features.notification.data.NotificationData
 import com.ninezero.features.notification.data.NotificationPreferenceRepository
@@ -124,7 +126,10 @@ class NotificationSender(
                 metadata = metadata
             )
             // 새 알림만 전송, 소켓 실패 때 쓸 기기 토큰까지 미리
-            val pushFids = if (existingNotification == null && allowsPush(preferenceRepository.findByUserId(draft.recipientId), draft.type)) {
+            val pushFids = if (
+                existingNotification == null &&
+                allowsPush(preferenceRepository.findByUserId(draft.recipientId), draft.type)
+            ) {
                 userRepository.findDeviceFidsForUser(draft.recipientId)
             } else {
                 null
@@ -190,7 +195,7 @@ class NotificationSender(
         likerId: Int,
         postId: Int
     ): NotificationResponse? {
-        if (postOwnerId == likerId) return null  // 자신의 포스트는 알림 스킵
+        if (postOwnerId == likerId) return null  // 자신의 포스트는 알림 건너뜀
 
         return createAndSendNotification {
             val liker = requireSenderInfo(likerId)
@@ -218,7 +223,7 @@ class NotificationSender(
         commentId: Int,
         postId: Int
     ): NotificationResponse? {
-        if (commentOwnerId == likerId) return null  // 자신의 댓글은 알림 스킵
+        if (commentOwnerId == likerId) return null  // 자신의 댓글은 알림 건너뜀
 
         return createAndSendNotification {
             val liker = requireSenderInfo(likerId)
@@ -244,9 +249,10 @@ class NotificationSender(
         postOwnerId: Int,
         commenterId: Int,
         postId: Int,
-        commentId: Int
+        commentId: Int,
+        content: String
     ): NotificationResponse? {
-        if (postOwnerId == commenterId) return null  // 자신의 포스트는 알림 스킵
+        if (postOwnerId == commenterId) return null  // 자신의 포스트는 알림 건너뜀
 
         return createAndSendNotification {
             val commenter = requireSenderInfo(commenterId)
@@ -257,7 +263,7 @@ class NotificationSender(
                 senderId = commenterId,
                 type = NotificationType.COMMENT,
                 title = "새 댓글",
-                message = "${commenter.username}님이 회원님의 포스트에 댓글을 남겼습니다",
+                message = "${commenter.username}님이 댓글을 남겼습니다${contentPreview(content)}",
                 targetType = NotificationTargetType.POST,
                 targetId = postId,
                 senderUsername = commenter.username,
@@ -273,9 +279,11 @@ class NotificationSender(
         replierId: Int,
         postId: Int,
         commentId: Int,
-        parentCommentId: Int
+        parentCommentId: Int,
+        content: String,
+        canViewContent: Boolean
     ): NotificationResponse? {
-        if (commentOwnerId == replierId) return null  // 자신의 댓글은 알림 스킵
+        if (commentOwnerId == replierId) return null  // 자신의 댓글은 알림 건너뜀
 
         return createAndSendNotification {
             val replier = requireSenderInfo(replierId)
@@ -286,7 +294,7 @@ class NotificationSender(
                 senderId = replierId,
                 type = NotificationType.REPLY,
                 title = "새 답글",
-                message = "${replier.username}님이 회원님의 댓글에 답글을 남겼습니다",
+                message = "${replier.username}님이 답글을 남겼습니다${contentPreview(content, canViewContent)}",
                 targetType = NotificationTargetType.COMMENT,
                 targetId = commentId,
                 senderUsername = replier.username,
@@ -306,25 +314,18 @@ class NotificationSender(
         content: String,
         canViewContent: Boolean
     ): NotificationResponse? {
-        if (mentionedUserId == mentionerId) return null  // 자기 자신 멘션은 알림 스킵
+        if (mentionedUserId == mentionerId) return null  // 자기 자신 언급은 알림 건너뜀
 
         return createAndSendNotification {
             val mentioner = requireSenderInfo(mentionerId)
-
-            val preview = when {
-                !canViewContent -> "댓글에서 회원님을 언급했습니다"  // 잠긴 글 본문은 알림에서 제외
-                content.length > Constants.Social.MENTION_NOTIFICATION_PREVIEW_LENGTH ->
-                    content.take(Constants.Social.MENTION_NOTIFICATION_PREVIEW_LENGTH) + "..."  // 초과 시 말줄임
-                else -> content
-            }
             val imageUrl = getPostImageUrl(postId)
 
             NotificationDraft(
                 recipientId = mentionedUserId,
                 senderId = mentionerId,
                 type = NotificationType.MENTION,
-                title = "${mentioner.username}님이 회원님을 언급했습니다",
-                message = preview,
+                title = "댓글 언급",
+                message = "${mentioner.username}님이 댓글에서 회원님을 언급했습니다${contentPreview(content, canViewContent)}",
                 targetType = NotificationTargetType.COMMENT,
                 targetId = commentId,
                 senderUsername = mentioner.username,
@@ -333,6 +334,13 @@ class NotificationSender(
                 deepLink = "/posts/$postId#comment-$commentId"
             )
         }
+    }
+
+    /** 문구 뒤 댓글 내용, 잠겼거나 글이 없으면 빈 값 */
+    private fun contentPreview(content: String, canViewContent: Boolean = true): String {
+        if (!canViewContent || content.isBlank()) return ""
+        val maxLength = Constants.Social.COMMENT_NOTIFICATION_PREVIEW_LENGTH
+        return ": " + if (content.length > maxLength) content.take(maxLength) + "..." else content
     }
 
     // ===== 주문 알림 =====
@@ -408,6 +416,7 @@ class NotificationSender(
         recipientId: Int,
         cancelledById: Int?,
         orderId: Int,
+        orderNumber: String,
         recipientIsSeller: Boolean = false
     ): NotificationResponse {
         return createAndSendNotification {
@@ -418,7 +427,7 @@ class NotificationSender(
                 senderId = cancelledById,
                 type = NotificationType.ORDER_CANCELLED,
                 title = "주문 취소",
-                message = "주문이 취소되었습니다",
+                message = "주문이 취소되었습니다 (주문번호: $orderNumber)",
                 // 판매자면 판매관리, 구매자면 주문상세로
                 targetType = if (recipientIsSeller) null else NotificationTargetType.ORDER,
                 targetId = orderId,
@@ -457,6 +466,7 @@ class NotificationSender(
     }
 
     // ===== 배송 알림 =====
+
     suspend fun sendShippingStartedNotification(
         userId: Int,
         orderId: Int,
@@ -467,7 +477,7 @@ class NotificationSender(
                 recipientId = userId,
                 senderId = null,
                 type = NotificationType.SHIPPING_STARTED,
-                title = "배송이 시작되었습니다",
+                title = "배송 시작",
                 message = "주문하신 상품의 배송이 시작되었습니다. 운송장번호: $trackingNumber",
                 targetType = NotificationTargetType.ORDER,
                 targetId = orderId,
@@ -487,8 +497,8 @@ class NotificationSender(
                 recipientId = userId,
                 senderId = null,
                 type = NotificationType.SHIPPING_STARTED,
-                title = "송장번호가 변경되었습니다",
-                message = "주문하신 상품의 송장번호가 변경되었습니다. $carrier $trackingNumber",
+                title = "운송장번호 변경",
+                message = "주문하신 상품의 운송장번호가 변경되었습니다. $carrier $trackingNumber",
                 targetType = NotificationTargetType.ORDER,
                 targetId = orderId,
                 deepLink = "/orders/$orderId"
@@ -506,8 +516,8 @@ class NotificationSender(
                 recipientId = userId,
                 senderId = null,
                 type = NotificationType.SHIPPING_IN_TRANSIT,
-                title = "상품이 배송중입니다",
-                message = "${sellerName(creatorId)}님이 보낸 상품이 배송 중입니다.",
+                title = "배송 중",
+                message = "${sellerName(creatorId)}님이 보낸 상품이 배송 중입니다",
                 targetType = NotificationTargetType.ORDER,
                 targetId = orderId,
                 deepLink = "/orders/$orderId"
@@ -525,8 +535,8 @@ class NotificationSender(
                 recipientId = userId,
                 senderId = null,
                 type = NotificationType.SHIPPING_OUT_FOR_DELIVERY,
-                title = "배송 기사님이 상품을 배송 중입니다",
-                message = "${sellerName(creatorId)}님이 보낸 상품이 곧 도착합니다. 배송 받으실 준비를 해주세요!",
+                title = "배송 출발",
+                message = "${sellerName(creatorId)}님이 보낸 상품이 곧 도착합니다",
                 targetType = NotificationTargetType.ORDER,
                 targetId = orderId,
                 deepLink = "/orders/$orderId"
@@ -544,8 +554,8 @@ class NotificationSender(
                 recipientId = userId,
                 senderId = null,
                 type = NotificationType.SHIPPING_DELIVERED,
-                title = "배송이 완료되었습니다",
-                message = "${sellerName(creatorId)}님이 보낸 상품이 배송 완료되었습니다. 리뷰를 남겨주세요!",
+                title = "배송 완료",
+                message = "${sellerName(creatorId)}님이 보낸 상품이 도착했습니다. 리뷰를 남겨주세요.",
                 targetType = NotificationTargetType.ORDER,
                 targetId = orderId,
                 deepLink = "/orders/$orderId"
@@ -565,7 +575,7 @@ class NotificationSender(
         roomId: Int,
         messagePreview: String
     ) {
-        if (recipientId == senderId) return  // 자기 자신에게 보낸 메시지는 알림 스킵
+        if (recipientId == senderId) return  // 자기 자신에게 보낸 메시지는 알림 건너뜀
         if (webSocketManager.isUserConnected(recipientId)) return  // 접속 중이면 MESSAGE 프레임으로 받음
 
         // 설정·발신자·기기 토큰은 트랜잭션 1개
@@ -573,6 +583,7 @@ class NotificationSender(
             if (!allowsPush(preferenceRepository.findByUserId(recipientId), NotificationType.CHAT_MESSAGE)) {
                 return@query null
             }
+            if (ChatRoomDao.findById(roomId)?.isMutedBy(recipientId) == true) return@query null
             requireSenderInfo(senderId) to userRepository.findDeviceFidsForUser(recipientId)
         } ?: return
 
@@ -605,7 +616,7 @@ class NotificationSender(
                 senderId = null,
                 type = NotificationType.POINT_EARNED,
                 title = "포인트 적립 완료",
-                message = "${amount.toInt()}P가 적립되었습니다",
+                message = "${"%,d".format(amount.toInt())}P가 적립되었습니다",
                 // 포인트 화면으로 이동
                 targetType = NotificationTargetType.POINT,
                 targetId = orderId,  // 주문당 한 번 적립이라 적립 건 구분
@@ -621,7 +632,7 @@ class NotificationSender(
                 senderId = null,
                 type = NotificationType.POINT_EXPIRED,
                 title = "포인트 만료",
-                message = "${amount.toInt()}P가 만료되었습니다",
+                message = "${"%,d".format(amount.toInt())}P가 만료되었습니다",
                 targetType = NotificationTargetType.POINT,
                 targetId = null,
                 deepLink = "/points/history"
@@ -638,8 +649,8 @@ class NotificationSender(
                 recipientId = userId,
                 senderId = null,
                 type = NotificationType.CREATOR_APPROVED,
-                title = "크리에이터 승인 완료!",
-                message = "크리에이터로 승인되었습니다. 이제 상품을 등록하고 판매할 수 있습니다!",
+                title = "크리에이터 승인 완료",
+                message = "크리에이터로 승인되었습니다. 이제 상품을 등록하고 판매할 수 있습니다.",
                 targetType = NotificationTargetType.APPLICATION,
                 targetId = applicationId,
                 deepLink = "/creator/dashboard"
@@ -698,7 +709,7 @@ class NotificationSender(
                 senderId = null,
                 type = NotificationType.SYSTEM_ANNOUNCEMENT,
                 title = "새로운 구독자",
-                message = "${subscriberUsername}님이 $planName 플랜을 구독했습니다.",
+                message = "${subscriberUsername}님이 $planName 플랜을 구독했습니다",
                 // 중복 제거에 안 막히게 대상 없이 프로필로
                 targetType = null,
                 targetId = null,
@@ -720,7 +731,7 @@ class NotificationSender(
                 senderId = null,
                 type = NotificationType.SYSTEM_ANNOUNCEMENT,
                 title = "구독 취소 예정",
-                message = "${subscriberUsername}님이 $planName 플랜 자동 갱신을 취소했습니다. (${expiresOn}까지 유지)",
+                message = "${subscriberUsername}님이 $planName 플랜 자동 갱신을 취소했습니다 (${expiresOn}까지 유지)",
                 targetType = null,
                 targetId = null,
                 deepLink = "/users/$subscriberId"
@@ -740,7 +751,7 @@ class NotificationSender(
                 senderId = null,
                 type = NotificationType.SYSTEM_ANNOUNCEMENT,
                 title = "구독 만료",
-                message = "${creatorUsername}님의 $planName 플랜 구독이 만료되었습니다.",
+                message = "${creatorUsername}님의 $planName 플랜 구독이 만료되었습니다",
                 targetType = NotificationTargetType.SUBSCRIPTION,
                 targetId = subscriptionId,
                 deepLink = "/subscriptions/$subscriptionId"
@@ -781,7 +792,7 @@ class NotificationSender(
             NotificationDraft(
                 recipientId = userId,
                 senderId = null,
-                type = NotificationType.SYSTEM_ANNOUNCEMENT,
+                type = NotificationType.SUBSCRIPTION_RENEWAL_FAILED,
                 title = "구독 자동 갱신 실패",
                 message = "${creatorUsername}님의 $planName 플랜 자동 갱신에 실패했습니다. ${expiresOn}에 구독이 만료됩니다. 결제 정보를 확인해주세요.",
                 targetType = NotificationTargetType.SUBSCRIPTION,

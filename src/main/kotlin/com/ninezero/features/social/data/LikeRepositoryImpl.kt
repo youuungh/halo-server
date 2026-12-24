@@ -19,7 +19,6 @@ import org.jetbrains.exposed.v1.core.or
 import org.jetbrains.exposed.v1.jdbc.select
 
 class LikeRepositoryImpl : LikeRepository {
-
     /** 좋아요 생성 또는 재활성화 */
     override suspend fun createLike(userId: Int, targetType: LikeType, targetId: Int): LikeDao? {
         val existingLike = LikeDao.find {
@@ -42,19 +41,6 @@ class LikeRepositoryImpl : LikeRepository {
             }
             else -> null  // 이미 활성이면 null
         }
-    }
-
-    /** 좋아요 삭제 */
-    override suspend fun deleteLike(userId: Int, targetType: LikeType, targetId: Int): Boolean {
-        val like = LikeDao.find {
-            (LikeTable.userId eq userId) and
-                    (LikeTable.targetType eq targetType) and
-                    (LikeTable.targetId eq targetId) and
-                    (LikeTable.isActive eq true)
-        }.firstOrNull() ?: return false
-
-        like.isActive = false
-        return true
     }
 
     /** 좋아요 존재 여부 */
@@ -99,7 +85,7 @@ class LikeRepositoryImpl : LikeRepository {
             .toList()
     }
 
-    /** 유저의 좋아요 목록 */
+    /** 사용자의 좋아요 목록 */
     override suspend fun findUserLikes(
         userId: Int,
         cursor: PageCursor?,
@@ -121,6 +107,19 @@ class LikeRepositoryImpl : LikeRepository {
         return LikeDao.find { targetLikesCondition(targetType, targetId, excludedUserIds) }.count().toInt()
     }
 
+    /** 좋아요 삭제 */
+    override suspend fun deleteLike(userId: Int, targetType: LikeType, targetId: Int): Boolean {
+        val like = LikeDao.find {
+            (LikeTable.userId eq userId) and
+                    (LikeTable.targetType eq targetType) and
+                    (LikeTable.targetId eq targetId) and
+                    (LikeTable.isActive eq true)
+        }.firstOrNull() ?: return false
+
+        like.isActive = false
+        return true
+    }
+
     /** 대상 좋아요 목록·수 공통 조건 */
     private fun targetLikesCondition(
         targetType: LikeType,
@@ -131,7 +130,7 @@ class LikeRepositoryImpl : LikeRepository {
             (LikeTable.isActive eq true) and
             (LikeTable.userId notInList excludedUserIds)
 
-    /** 유저 좋아요 목록 조건 */
+    /** 사용자 좋아요 목록 조건 */
     private fun userLikesCondition(
         userId: Int,
         targetType: LikeType?,

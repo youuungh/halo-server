@@ -12,6 +12,7 @@ data class CommentResponse(
     val postId: Int,
     val author: UserSummaryResponse,
     val content: String,
+    val mentions: List<MentionResponse> = emptyList(),
     val mediaItems: List<MediaItemResponse> = emptyList(),
     val parentCommentId: Int? = null,
     val likeCount: Int = 0,

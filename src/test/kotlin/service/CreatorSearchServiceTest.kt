@@ -81,6 +81,23 @@ class CreatorSearchServiceTest {
     // ===== 크리에이터 검색 테스트 =====
 
     @Test
+    fun `크리에이터 검색 - 닉네임이 같은 사람, 앞글자가 같은 사람, 나머지 순서`() {
+        runBlocking {
+            suspend fun creator(username: String, displayName: String) {
+                val creator = TestFixtures.createTestCreator(email = "$username@test.com", username = username)
+                query { UserProfileDao.new { userId = creator.id; this.displayName = displayName } }
+            }
+            creator("creator1", "노을")
+            creator("creator2", "노을빛 작업실")
+            creator("creator3", "저녁노을")
+
+            val response = creatorSearchService.searchCreators(keyword = "노을", currentUserId = null)
+
+            assertEquals(listOf("creator1", "creator2", "creator3"), response.items.map { it.username })
+        }
+    }
+
+    @Test
     fun `크리에이터 검색 성공 - 사용자명으로 검색`() {
         runBlocking {
             // Given

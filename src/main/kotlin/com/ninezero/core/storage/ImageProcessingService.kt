@@ -72,36 +72,6 @@ class ImageProcessingService {
     suspend fun generateDisplayImage(file: ByteArray, maxDimension: Int = 1080): ByteArray? =
         resizeToWebp(file, maxWidth = maxDimension, maxHeight = maxDimension)
 
-    private suspend fun resizeToWebp(file: ByteArray, maxWidth: Int, maxHeight: Int): ByteArray? =
-        withContext(dispatcher) {
-            // GIF는 애니메이션 보존 위해 변형 안 함
-            if (isGif(file)) return@withContext null
-
-            try {
-                val original = ByteArrayInputStream(file).use { ImageIO.read(it) } ?: return@withContext null
-                val width = original.width
-                val height = original.height
-                if (width <= 0 || height <= 0) return@withContext null
-
-                val scale = minOf(1f, maxWidth.toFloat() / width, maxHeight.toFloat() / height)
-                val targetWidth = (width * scale).toInt().coerceAtLeast(1)
-                val targetHeight = (height * scale).toInt().coerceAtLeast(1)
-
-                val resized = BufferedImage(targetWidth, targetHeight, BufferedImage.TYPE_INT_ARGB)
-                resized.createGraphics().apply {
-                    setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR)
-                    setRenderingHint(RenderingHints.KEY_RENDERING, RenderingHints.VALUE_RENDER_QUALITY)
-                    setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
-                    drawImage(original, 0, 0, targetWidth, targetHeight, null)
-                    dispose()
-                }
-
-                encodeWebp(resized)
-            } catch (_: Exception) {
-                null
-            }
-        }
-
     suspend fun generateLockedPreview(file: ByteArray): ByteArray? = withContext(dispatcher) {
         var tempIn: File? = null
         var tempOut: File? = null
@@ -202,6 +172,36 @@ class ImageProcessingService {
         resizeToWebp(file, maxWidth = PRODUCT_IMAGE_MAX_WIDTH, maxHeight = PRODUCT_IMAGE_MAX_HEIGHT)
             ?: convertToWebp(file)
             ?: file
+
+    private suspend fun resizeToWebp(file: ByteArray, maxWidth: Int, maxHeight: Int): ByteArray? =
+        withContext(dispatcher) {
+            // GIF는 애니메이션 보존 위해 변형 안 함
+            if (isGif(file)) return@withContext null
+
+            try {
+                val original = ByteArrayInputStream(file).use { ImageIO.read(it) } ?: return@withContext null
+                val width = original.width
+                val height = original.height
+                if (width <= 0 || height <= 0) return@withContext null
+
+                val scale = minOf(1f, maxWidth.toFloat() / width, maxHeight.toFloat() / height)
+                val targetWidth = (width * scale).toInt().coerceAtLeast(1)
+                val targetHeight = (height * scale).toInt().coerceAtLeast(1)
+
+                val resized = BufferedImage(targetWidth, targetHeight, BufferedImage.TYPE_INT_ARGB)
+                resized.createGraphics().apply {
+                    setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR)
+                    setRenderingHint(RenderingHints.KEY_RENDERING, RenderingHints.VALUE_RENDER_QUALITY)
+                    setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
+                    drawImage(original, 0, 0, targetWidth, targetHeight, null)
+                    dispose()
+                }
+
+                encodeWebp(resized)
+            } catch (_: Exception) {
+                null
+            }
+        }
 
     /** 헤더만 읽어 해상도 반환 */
     private fun readImageDimensions(file: ByteArray): Pair<Int, Int>? {

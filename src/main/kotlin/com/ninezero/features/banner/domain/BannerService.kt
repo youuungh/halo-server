@@ -48,6 +48,10 @@ class BannerService {
     @Volatile
     private var lastLoadTime: Long = 0L
 
+    private companion object {
+        const val CACHE_DURATION_MS = 5 * 60 * 1000L  // 5분
+    }
+
     suspend fun getActiveBanners(limit: Int? = null): BannerListResponse {
         val today = AppClock.clock.now().toLocalDateTime(BUSINESS_TIMEZONE).date
         val banners = loadBanners().banners
@@ -64,7 +68,7 @@ class BannerService {
             cachedData = withContext(Dispatchers.IO) {
                 runCatching {
                     Json.decodeFromString<BannersData>(File("data/banners.json").readText())
-                }.onFailure { logger.error("배너 데이터 로드 실패: ${it.message}", it) }
+                }.onFailure { logger.error("배너 데이터 로드 실패: {}", it.message, it) }
                     .getOrNull()
             }
             lastLoadTime = now
@@ -81,8 +85,4 @@ class BannerService {
         type = type,
         order = order
     )
-
-    private companion object {
-        const val CACHE_DURATION_MS = 5 * 60 * 1000L  // 5분
-    }
 }

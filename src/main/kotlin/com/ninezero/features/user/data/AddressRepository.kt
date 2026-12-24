@@ -4,11 +4,7 @@ import com.ninezero.core.database.entities.user.UserAddressDao
 
 interface AddressRepository {
 
-    // 배송지 조회
-    suspend fun findAddresses(userId: Int): List<UserAddressDao>
-    suspend fun findAddress(id: Int, userId: Int): UserAddressDao?
-
-    // 배송지 생성·수정
+    // 배송지 생성
     suspend fun createAddress(
         userId: Int,
         recipientName: String,
@@ -20,6 +16,11 @@ interface AddressRepository {
         isDefault: Boolean
     ): UserAddressDao
 
+    // 배송지 조회
+    suspend fun findAddresses(userId: Int): List<UserAddressDao>
+    suspend fun findAddress(id: Int, userId: Int): UserAddressDao?
+
+    // 배송지 수정
     suspend fun updateAddress(
         id: Int,
         userId: Int,

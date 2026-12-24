@@ -6,17 +6,16 @@ import org.jetbrains.exposed.v1.core.eq
 import java.math.BigDecimal
 
 class PointRepositoryImpl : PointRepository {
-
-    /** 포인트 계정 조회 */
-    override suspend fun findByUserId(userId: Int): PointDao? {
-        return PointDao.find { PointTable.userId eq userId }.singleOrNull()
-    }
-
     /** 포인트 계정 생성 */
     override suspend fun createPointAccount(userId: Int): PointDao {
         return PointDao.new {
             this.userId = userId
         }
+    }
+
+    /** 포인트 계정 조회 */
+    override suspend fun findByUserId(userId: Int): PointDao? {
+        return PointDao.find { PointTable.userId eq userId }.singleOrNull()
     }
 
     /** 포인트 잔액 교체 */

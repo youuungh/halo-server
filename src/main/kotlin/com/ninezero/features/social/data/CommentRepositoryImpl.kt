@@ -24,7 +24,6 @@ import org.jetbrains.exposed.v1.jdbc.select
 import org.jetbrains.exposed.v1.jdbc.update
 
 class CommentRepositoryImpl : CommentRepository {
-
     /** 댓글 생성 */
     override suspend fun createComment(
         userId: Int,
@@ -40,13 +39,6 @@ class CommentRepositoryImpl : CommentRepository {
             this.parentCommentId = parentCommentId
             this.clientRequestId = clientRequestId
         }
-    }
-
-    /** 댓글 내용 수정 */
-    override suspend fun updateComment(commentId: Int, content: String): CommentDao? {
-        val comment = CommentDao.findById(commentId)?.takeIf { it.isActive } ?: return null  // 없거나 비활성이면 null
-        comment.content = content
-        return comment
     }
 
     /** 댓글 조회 */
@@ -66,7 +58,7 @@ class CommentRepositoryImpl : CommentRepository {
         return CommentDao.find { (CommentTable.id eq commentId) and visibleInThread(viewerId) }.firstOrNull()
     }
 
-    /** 스레드에 남은 답글(삭제 자리 포함) 여부 */
+    /** 스레드에 남은 답글 여부, 삭제 자리 포함 */
     override suspend fun hasThreadReplies(commentId: Int): Boolean {
         return !CommentDao.find { (CommentTable.parentCommentId eq commentId) and shownInThread() }.empty()
     }
@@ -117,7 +109,7 @@ class CommentRepositoryImpl : CommentRepository {
             .toList()
     }
 
-    /** 유저가 쓴 댓글 목록 */
+    /** 사용자가 쓴 댓글 목록 */
     override suspend fun findUserComments(
         userId: Int,
         cursor: PageCursor?,
@@ -201,6 +193,13 @@ class CommentRepositoryImpl : CommentRepository {
         return CommentDao.find {
             (CommentTable.parentCommentId eq commentId) and visibleInThread(viewerId)
         }.count().toInt()
+    }
+
+    /** 댓글 내용 수정 */
+    override suspend fun updateComment(commentId: Int, content: String): CommentDao? {
+        val comment = CommentDao.findById(commentId)?.takeIf { it.isActive } ?: return null  // 없거나 비활성이면 null
+        comment.content = content
+        return comment
     }
 
     /** 댓글 likeCount +1 */

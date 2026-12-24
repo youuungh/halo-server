@@ -47,7 +47,7 @@ private fun createHikariConfig(url: String, user: String, driver: String, passwo
         leakDetectionThreshold = 60000  // 커넥션 누수 감지
 
         poolName = "HubHikariPool"
-        metricRegistry = appMicrometerRegistry  // 커넥션 풀 지표
+        metricRegistry = appMicrometerRegistry
     }
 }
 

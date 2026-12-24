@@ -17,6 +17,7 @@ import com.ninezero.features.chat.presentation.models.response.ChatRoomListRespo
 import com.ninezero.features.chat.presentation.models.response.ChatRoomResponse
 import com.ninezero.features.chat.presentation.models.response.RoomArchivedEvent
 import com.ninezero.features.chat.presentation.models.response.RoomClearedEvent
+import com.ninezero.features.chat.presentation.models.response.RoomMutedEvent
 import com.ninezero.features.chat.toChatRoomResponse
 import com.ninezero.features.user.data.BlockedUserRepository
 import com.ninezero.features.user.data.UserRepository
@@ -141,6 +142,18 @@ class ChatService(
             currentUserId,
             senderSessionId,
             DefaultJson.encodeToString(RealtimeFrame(RealtimeFrameType.ROOM_ARCHIVED, RoomArchivedEvent(roomId, archived)))
+        )
+    }
+
+    suspend fun setMuted(roomId: Int, currentUserId: Int, muted: Boolean, senderSessionId: String? = null) {
+        query {
+            requireChatRoomParticipant(chatRepository, roomId, currentUserId, Errors.Chat.CHAT_PERMISSION_DENIED)
+            chatRepository.setMuted(roomId, currentUserId, muted)
+        }
+        webSocketManager.sendToUserExcept(  // 내 다른 기기에도 반영
+            currentUserId,
+            senderSessionId,
+            DefaultJson.encodeToString(RealtimeFrame(RealtimeFrameType.ROOM_MUTED, RoomMutedEvent(roomId, muted)))
         )
     }
 

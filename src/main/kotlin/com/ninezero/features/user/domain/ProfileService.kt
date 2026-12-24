@@ -36,7 +36,6 @@ class ProfileService(
     private val imageProcessingService: ImageProcessingService,
     private val cacheService: CacheService
 ) {
-
     suspend fun getUserProfile(userId: Int, currentUserId: Int? = null): ProfileResponse {
         // notifySettings null이면 미팔로우
         val (isBlockedByMe, isBlockedByOther, notifySettings) = if (currentUserId != null && currentUserId != userId) {
@@ -113,11 +112,6 @@ class ProfileService(
             notifyNewPost = notifySettings?.first ?: false,
             notifyNewProduct = notifySettings?.second ?: false
         )
-    }
-
-    private suspend fun isSubscribedTo(profile: ProfileResponse, currentUserId: Int?): Boolean {
-        if (currentUserId == null || currentUserId == profile.userId || !profile.isCreator) return false
-        return query { subscriptionRepository.findActiveSubscription(currentUserId, profile.userId) } != null
     }
 
     suspend fun updateProfile(userId: Int, request: UpdateProfileRequest): ProfileResponse {
@@ -225,7 +219,7 @@ class ProfileService(
             throw e
         }
 
-        // DB 업데이트 성공 후에만 기존 아바타 삭제
+        // DB 업데이트 성공 후에만 기존 프로필 사진 삭제
         if (oldAvatarUrl != null) {
             fileUploadService.deleteByUrl(oldAvatarUrl)
         }
@@ -246,11 +240,16 @@ class ProfileService(
         val hasSubscriptionPlans: Boolean
     )
 
+    private suspend fun isSubscribedTo(profile: ProfileResponse, currentUserId: Int?): Boolean {
+        if (currentUserId == null || currentUserId == profile.userId || !profile.isCreator) return false
+        return query { subscriptionRepository.findActiveSubscription(currentUserId, profile.userId) } != null
+    }
+
     private suspend fun computeProfileStats(userId: Int, role: UserRole): ProfileStats {
         val followerCount = followRepository.countFollowers(userId)
         val followingCount = followRepository.countFollowing(userId)
         val postCount = postRepository.countPostsByUserId(userId)
-        val isCreator = role == UserRole.CREATOR || role == UserRole.ADMIN
+        val isCreator = role.isCreatorOrAdmin
         val subscriberCount = if (isCreator) subscriptionRepository.countCreatorSubscribers(userId) else null
         val hasSubscriptionPlans =
             isCreator && subscriptionPlanRepository.countActivePlansByCreator(userId) > 0  // 비활성 플랜만 있으면 구독 시트가 빔

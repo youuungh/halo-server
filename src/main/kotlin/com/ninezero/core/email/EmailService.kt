@@ -39,8 +39,11 @@ class EmailService {
     private val logger = logger()
 
     private val apiKey = DotenvConfig.getRequired("BREVO_API_KEY")
+
     private val fromEmail = DotenvConfig.getRequired("FROM_EMAIL")
+
     private val fromName = DotenvConfig.getOrDefault("FROM_NAME", "Halo")
+
     private val logoUrl = StoragePaths.publicUrl("assets", "halo_logo_mono_black.png")
 
     private val client = HttpClient(CIO) {
@@ -60,6 +63,32 @@ class EmailService {
     }
 
     private val codeEmailTemplate by lazy { loadTemplate("code_email") }
+
+    suspend fun sendVerificationEmail(
+        email: String,
+        username: String,
+        code: String
+    ): Result<Unit> = sendCodeEmail(
+        email = email,
+        username = username,
+        code = code,
+        subject = "[Halo] 회원가입 인증 코드",
+        expiryMinutes = Constants.User.SIGNUP_CODE_VALIDITY_MINUTES,
+        note = "가입을 시도하지 않으셨다면 이 이메일을 무시해주세요."
+    )
+
+    suspend fun sendPasswordResetEmail(
+        email: String,
+        username: String,
+        code: String
+    ): Result<Unit> = sendCodeEmail(
+        email = email,
+        username = username,
+        code = code,
+        subject = "[Halo] 비밀번호 재설정 인증 코드",
+        expiryMinutes = Constants.User.RESET_CODE_VALIDITY_MINUTES,
+        note = "본인이 요청하지 않았다면 이 이메일을 무시해주세요."
+    )
 
     private fun loadTemplate(templateName: String): String {
         return this::class.java.classLoader
@@ -113,30 +142,4 @@ class EmailService {
             Result.failure(Exception("이메일 발송 중 오류 발생: ${e.message}", e))
         }
     }
-
-    suspend fun sendVerificationEmail(
-        email: String,
-        username: String,
-        code: String
-    ): Result<Unit> = sendCodeEmail(
-        email = email,
-        username = username,
-        code = code,
-        subject = "[Halo] 회원가입 인증 코드",
-        expiryMinutes = Constants.User.SIGNUP_CODE_VALIDITY_MINUTES,
-        note = "가입을 시도하지 않으셨다면 이 이메일을 무시해주세요."
-    )
-
-    suspend fun sendPasswordResetEmail(
-        email: String,
-        username: String,
-        code: String
-    ): Result<Unit> = sendCodeEmail(
-        email = email,
-        username = username,
-        code = code,
-        subject = "[Halo] 비밀번호 재설정 인증 코드",
-        expiryMinutes = Constants.User.RESET_CODE_VALIDITY_MINUTES,
-        note = "본인이 요청하지 않았다면 이 이메일을 무시해주세요."
-    )
 }

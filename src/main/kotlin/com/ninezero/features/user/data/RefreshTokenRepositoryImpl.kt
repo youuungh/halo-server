@@ -55,7 +55,7 @@ class RefreshTokenRepositoryImpl : RefreshTokenRepository {
         }
     }
 
-    /** 유저의 미무효화 토큰 전부 무효화 */
+    /** 사용자의 미무효화 토큰 전부 무효화 */
     override suspend fun revokeAllByUser(userId: Int): Int {
         return RefreshTokenTable.update({
             (RefreshTokenTable.userId eq userId) and (RefreshTokenTable.isRevoked eq false)

@@ -17,7 +17,6 @@ import org.jetbrains.exposed.v1.jdbc.deleteWhere
 import java.math.BigDecimal
 
 class PointHistoryRepositoryImpl : PointHistoryRepository {
-
     /** 포인트 내역 생성 */
     override suspend fun create(
         userId: Int,
@@ -41,11 +40,6 @@ class PointHistoryRepositoryImpl : PointHistoryRepository {
         }
     }
 
-    /** 탈퇴 정리용 포인트 내역 삭제 */
-    override suspend fun deleteAllByUser(userId: Int): Int {
-        return PointHistoryTable.deleteWhere { this.userId eq userId }  // 포인트 계정은 유지
-    }
-
     /** 포인트 내역 목록 조회 */
     override suspend fun findByUserId(
         userId: Int, page: Int, limit: Int,
@@ -59,16 +53,15 @@ class PointHistoryRepositoryImpl : PointHistoryRepository {
             .toList()
     }
 
-    /** 가장 임박한 만료 예정 EARN 내역 */
-    override suspend fun findNextExpiring(userId: Int, now: LocalDateTime): PointHistoryDao? {
+    /** 만료 전 EARN 내역, 늦게 만료되는 순 */
+    override suspend fun findActiveEarns(userId: Int, now: LocalDateTime): List<PointHistoryDao> {
         return PointHistoryDao.find {
             (PointHistoryTable.userId eq userId) and
                     (PointHistoryTable.type eq PointType.EARN) and
                     (PointHistoryTable.expiresAt greater now)
         }
-            .orderBy(PointHistoryTable.expiresAt to SortOrder.ASC, PointHistoryTable.id to SortOrder.DESC)
-            .limit(1)
-            .firstOrNull()
+            .orderBy(PointHistoryTable.expiresAt to SortOrder.DESC, PointHistoryTable.id to SortOrder.DESC)
+            .toList()
     }
 
     /** 만료된 EARN 내역 조회 */
@@ -89,6 +82,11 @@ class PointHistoryRepositoryImpl : PointHistoryRepository {
         type: PointType?
     ): Long {
         return PointHistoryDao.find { buildUserHistoryCondition(userId, startDate, endDate, type) }.count()
+    }
+
+    /** 탈퇴 정리용 포인트 내역 삭제 */
+    override suspend fun deleteAllByUser(userId: Int): Int {
+        return PointHistoryTable.deleteWhere { this.userId eq userId }  // 포인트 계정은 유지
     }
 
     private fun buildUserHistoryCondition(

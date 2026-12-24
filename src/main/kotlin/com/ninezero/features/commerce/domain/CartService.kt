@@ -144,7 +144,7 @@ class CartService(
         CommerceValidation.validateStockAvailability(product.stock, requestedQuantity)
     }
 
-    // =====  공통 보조 =====
+    // ===== 공통 보조 =====
 
     private suspend fun mapCartItemResponses(
         userId: Int,

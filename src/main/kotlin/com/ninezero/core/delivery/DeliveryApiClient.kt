@@ -1,6 +1,6 @@
 package com.ninezero.core.delivery
 
-import com.ninezero.core.common.config.Constants
+import com.ninezero.core.common.config.Carrier
 import com.ninezero.core.common.config.DotenvConfig
 import com.ninezero.core.common.util.logger
 import io.ktor.client.HttpClient
@@ -170,16 +170,7 @@ class DeliveryApiClient {
         }
     }
 
-    fun toCourierCode(carrier: String): String? {
-        return when (carrier.trim()) {
-            Constants.Commerce.CARRIER_CJ -> "cj"
-            Constants.Commerce.CARRIER_EPOST -> "post"
-            Constants.Commerce.CARRIER_HANJIN -> "hanjin"
-            Constants.Commerce.CARRIER_LOTTE -> "lotte"
-            Constants.Commerce.CARRIER_LOGEN -> "logen"
-            else -> null
-        }
-    }
+    fun toCourierCode(carrier: String): String? = Carrier.find(carrier.trim())?.courierCode
 
     suspend fun traceSingle(
         courierCode: String,

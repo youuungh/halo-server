@@ -14,7 +14,6 @@ import org.jetbrains.exposed.v1.jdbc.deleteWhere
 import org.jetbrains.exposed.v1.jdbc.update
 
 class MediaDraftRepositoryImpl : MediaDraftRepository {
-
     /** 초안 생성 */
     override suspend fun createDraft(
         userId: Int,
@@ -44,10 +43,30 @@ class MediaDraftRepositoryImpl : MediaDraftRepository {
         }
     }
 
-    /** 초안 일괄 삭제 */
-    override suspend fun deleteDrafts(ids: Collection<Int>): Int {
-        if (ids.isEmpty()) return 0
-        return MediaDraftTable.deleteWhere { MediaDraftTable.id inList ids }
+    /** 초안 조회 */
+    override suspend fun findDraftById(id: Int): MediaDraftDao? {
+        return MediaDraftDao.findById(id)
+    }
+
+    /** 게시 회수용 잠금 조회 */
+    override suspend fun findDraftsByIdsForUpdate(ids: Collection<Int>): List<MediaDraftDao> {
+        if (ids.isEmpty()) return emptyList()
+        return MediaDraftDao.find { MediaDraftTable.id inList ids }
+            .forUpdate()
+            .toList()
+    }
+
+    /** 사용자의 남은 초안 */
+    override suspend fun findDraftsByUser(userId: Int): List<MediaDraftDao> {
+        return MediaDraftDao.find { MediaDraftTable.userId eq userId }.toList()
+    }
+
+    /** 기준 시각 전에 만료된 초안 */
+    override suspend fun findExpiredDrafts(before: LocalDateTime, limit: Int): List<MediaDraftDao> {
+        return MediaDraftDao.find { MediaDraftTable.expiresAt less before }
+            .orderBy(MediaDraftTable.id to SortOrder.ASC)
+            .limit(limit)
+            .toList()
     }
 
     /** 가공 결과 반영, 초안이 이미 지워졌으면 false */
@@ -74,29 +93,9 @@ class MediaDraftRepositoryImpl : MediaDraftRepository {
         MediaDraftDao.findById(id)?.status = MediaDraftStatus.FAILED
     }
 
-    /** 초안 조회 */
-    override suspend fun findDraftById(id: Int): MediaDraftDao? {
-        return MediaDraftDao.findById(id)
-    }
-
-    /** 게시 회수용 잠금 조회 */
-    override suspend fun findDraftsByIdsForUpdate(ids: Collection<Int>): List<MediaDraftDao> {
-        if (ids.isEmpty()) return emptyList()
-        return MediaDraftDao.find { MediaDraftTable.id inList ids }
-            .forUpdate()
-            .toList()
-    }
-
-    /** 사용자의 남은 초안 */
-    override suspend fun findDraftsByUser(userId: Int): List<MediaDraftDao> {
-        return MediaDraftDao.find { MediaDraftTable.userId eq userId }.toList()
-    }
-
-    /** 기준 시각 전에 만료된 초안 */
-    override suspend fun findExpiredDrafts(before: LocalDateTime, limit: Int): List<MediaDraftDao> {
-        return MediaDraftDao.find { MediaDraftTable.expiresAt less before }
-            .orderBy(MediaDraftTable.id to SortOrder.ASC)
-            .limit(limit)
-            .toList()
+    /** 초안 일괄 삭제 */
+    override suspend fun deleteDrafts(ids: Collection<Int>): Int {
+        if (ids.isEmpty()) return 0
+        return MediaDraftTable.deleteWhere { MediaDraftTable.id inList ids }
     }
 }

@@ -9,7 +9,7 @@ import java.math.BigDecimal
 
 interface CouponRepository {
 
-    // 쿠폰 생성·수정·삭제
+    // 쿠폰 생성
     suspend fun create(
         creatorId: Int,
         code: String,
@@ -27,6 +27,19 @@ interface CouponRepository {
         endDate: LocalDateTime
     ): CouponDao
 
+    // 쿠폰 조회
+    suspend fun findById(couponId: Int): CouponDao?
+    suspend fun findByIds(couponIds: Collection<Int>): List<CouponDao>
+    suspend fun findByCode(code: String): CouponDao?
+    suspend fun findByCreatorId(creatorId: Int, page: Int, limit: Int): List<CouponDao>
+
+    // 카운트
+    suspend fun countByCreatorId(creatorId: Int): Long
+
+    // 유효성 검사
+    suspend fun existsByCode(code: String): Boolean
+
+    // 쿠폰 수정
     suspend fun updateCoupon(
         couponId: Int,
         name: String?,
@@ -42,23 +55,12 @@ interface CouponRepository {
         clearMaxDiscountAmount: Boolean = false
     ): Boolean
 
-    suspend fun deleteCoupon(couponId: Int): Boolean
-
     suspend fun disableActiveCouponsByCreator(creatorId: Int): Int
 
-    // 쿠폰 조회
-    suspend fun findById(couponId: Int): CouponDao?
-    suspend fun findByIds(couponIds: Collection<Int>): List<CouponDao>
-    suspend fun findByCode(code: String): CouponDao?
-    suspend fun findByCreatorId(creatorId: Int, page: Int, limit: Int): List<CouponDao>
+    // 쿠폰 삭제
+    suspend fun deleteCoupon(couponId: Int): Boolean
 
     // 쿠폰 발급
     suspend fun findByCodeForUpdate(code: String): CouponDao?
     suspend fun incrementIssuedQuantity(couponId: Int): Boolean
-
-    // 카운트
-    suspend fun countByCreatorId(creatorId: Int): Long
-
-    // 유효성 검사
-    suspend fun existsByCode(code: String): Boolean
 }

@@ -16,10 +16,7 @@ import com.ninezero.features.user.toUserResponse
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
-import kotlinx.datetime.TimeZone
-import kotlinx.datetime.toLocalDateTime
 import java.util.*
-import kotlin.time.Clock
 import kotlin.time.Duration.Companion.days
 import kotlin.time.Duration.Companion.seconds
 
@@ -141,7 +138,7 @@ class UserSessionService(
                     query { userSessionRepository.updateLocation(sessionId, location) }
                 }
             } catch (e: Exception) {
-                logger.warn("세션 location 업데이트 실패 - sessionId: $sessionId, error: ${e.message}")
+                logger.warn("세션 location 업데이트 실패 - sessionId: {}, error: {}", sessionId, e.message)
             }
         }
 
@@ -162,9 +159,7 @@ class UserSessionService(
         )
 
         val refreshToken = JwtConfig.makeRefreshToken()
-        val refreshExpiresAt = Clock.System.now()
-            .plus(Constants.User.REFRESH_TOKEN_VALIDITY_DAYS.days)
-            .toLocalDateTime(TimeZone.UTC)
+        val refreshExpiresAt = utcFromNow(Constants.User.REFRESH_TOKEN_VALIDITY_DAYS.days)
         refreshTokenRepository.create(
             userId = user.id.value,
             sessionId = sessionId,
@@ -182,7 +177,7 @@ class UserSessionService(
         }
     }
 
-    /** 남길 세션 외 기기의 토큰·세션·푸시 토큰 정리, null이면 전 기기 */
+    /** 남길 세션 외 기기 정리, null이면 전 기기 */
     suspend fun signOutDevices(userId: Int, keepSessionId: String?) {
         if (keepSessionId == null) {
             refreshTokenRepository.revokeAllByUser(userId)

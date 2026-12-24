@@ -30,3 +30,13 @@ infix fun <T : String?> Expression<T>.ilike(pattern: LikePattern): Op<Boolean> {
 /** 검색어를 글자 그대로 포함하는 LIKE 패턴 */
 fun containsLikePattern(text: String): LikePattern =
     LikePattern.ofLiteral(text).let { LikePattern("%${it.pattern}%", it.escapeChar) }  // %·_ 이스케이프
+
+/** 검색 순위, 같으면 0 · 시작하면 1 · 나머지 2 */
+fun searchRank(text: String, matches: (LikePattern) -> Op<Boolean>): Expression<Int> {
+    val exact = LikePattern.ofLiteral(text)
+    val prefix = LikePattern("${exact.pattern}%", exact.escapeChar)
+    return case()
+        .When(matches(exact), intLiteral(0))
+        .When(matches(prefix), intLiteral(1))
+        .Else(intLiteral(2))
+}

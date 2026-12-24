@@ -40,6 +40,7 @@ interface ProductRepository {
     suspend fun findProductsByCreator(creatorId: Int, page: Int, limit: Int, sort: ProductSortType): List<ProductDao>
     suspend fun findMyProducts(creatorId: Int, cursor: PageCursor?, limit: Int): List<ProductDao>
     suspend fun findAllProducts(page: Int, limit: Int): List<ProductDao>
+
     suspend fun searchProducts(
         query: String?,
         categoryId: Int?,
@@ -50,47 +51,9 @@ interface ProductRepository {
         page: Int,
         limit: Int
     ): List<ProductDao>
+
     suspend fun findPopularProducts(limit: Int): List<ProductDao>
     suspend fun findTrendingProducts(limit: Int): List<ProductDao>
-
-    // 상품 수정
-    suspend fun updateProduct(
-        productId: Int,
-        name: String?,
-        description: String?,
-        price: BigDecimal?,
-        originalPrice: BigDecimal?,
-        stock: Int?,
-        categoryId: Int?,
-        brandName: String?,
-        imageUrls: List<String>?,
-        detailContent: String?,
-        tags: List<String>?,
-        status: ProductStatus?,
-        requiredTier: SubscriptionPlanTier?,
-        clearOriginalPrice: Boolean = false
-    ): ProductDao?
-    suspend fun updateProductStatus(productId: Int, status: ProductStatus): ProductDao?
-
-    // 크리에이터 해제·탈퇴 정리
-    suspend fun discontinueProductsByCreator(creatorId: Int): List<Int>
-
-    suspend fun softDeleteProductsByCreator(creatorId: Int): List<SoftDeletedProduct>
-
-    // 타임딜
-    suspend fun setProductDeal(
-        productId: Int,
-        dealPrice: BigDecimal?,
-        startAt: LocalDateTime?,
-        endAt: LocalDateTime?
-    ): ProductDao?
-
-    // 상품 삭제
-    suspend fun deleteProduct(productId: Int): Boolean
-
-    // 상품 통계 수정
-    suspend fun incrementViewCount(productId: Int)
-    suspend fun updateReviewStats(productId: Int, reviewCount: Int, rating: BigDecimal)
 
     // 연관 상품 조회
     suspend fun findRelatedProductsByTags(
@@ -111,6 +74,7 @@ interface ProductRepository {
     suspend fun countAllProducts(): Int
     suspend fun countProductsByCreator(creatorId: Int): Int
     suspend fun countProductsByCreatorIds(creatorIds: Collection<Int>): Map<Int, Int>
+
     suspend fun countSearchResults(
         query: String?,
         categoryId: Int?,
@@ -119,4 +83,44 @@ interface ProductRepository {
         maxPrice: BigDecimal?,
         tags: List<String>?
     ): Int
+
+    // 상품 수정
+    suspend fun updateProduct(
+        productId: Int,
+        name: String?,
+        description: String?,
+        price: BigDecimal?,
+        originalPrice: BigDecimal?,
+        stock: Int?,
+        categoryId: Int?,
+        brandName: String?,
+        imageUrls: List<String>?,
+        detailContent: String?,
+        tags: List<String>?,
+        status: ProductStatus?,
+        requiredTier: SubscriptionPlanTier?,
+        clearOriginalPrice: Boolean = false
+    ): ProductDao?
+
+    suspend fun updateProductStatus(productId: Int, status: ProductStatus): ProductDao?
+
+    // 타임딜
+    suspend fun setProductDeal(
+        productId: Int,
+        dealPrice: BigDecimal?,
+        startAt: LocalDateTime?,
+        endAt: LocalDateTime?
+    ): ProductDao?
+
+    // 상품 통계 수정
+    suspend fun incrementViewCount(productId: Int)
+    suspend fun updateReviewStats(productId: Int, reviewCount: Int, rating: BigDecimal)
+
+    // 상품 삭제
+    suspend fun deleteProduct(productId: Int): Boolean
+
+    // 크리에이터 해제·탈퇴 정리
+    suspend fun discontinueProductsByCreator(creatorId: Int): List<Int>
+
+    suspend fun softDeleteProductsByCreator(creatorId: Int): List<SoftDeletedProduct>
 }

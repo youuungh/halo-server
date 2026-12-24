@@ -90,7 +90,7 @@ class OrderResponseAssembler(
         )
     }
 
-    /** 주문 목록 응답, 관련 행은 주문마다가 아니라 페이지 단위로 한 번씩 조회 */
+    /** 주문 목록 응답, 관련 행은 페이지마다 한 번씩 조회 */
     suspend fun buildOrderListResponsesInTransaction(
         ordersWithItems: List<OrderWithItems>,
         viewerCreatorId: Int? = null
@@ -101,7 +101,7 @@ class OrderResponseAssembler(
         val creatorInfoMap = findCreatorInfoMap(creatorIds)
         val reviewIdsByOrder = reviewRepository.findReviewIdsByOrders(orderIds)
         val shipmentsByOrder = orderRepository.findOrderShipments(orderIds)
-        // 구독 뱃지·상품 접근은 현재 기준, 판매자 목록은 주문마다 구매자가 다름
+        // 구독은 현재 기준, 판매자 목록은 주문마다 구매자가 다름
         val subscriptions = subscriptionRepository
             .findActiveSubscriptionsByCreators(ordersWithItems.map { it.order.userId }.distinct(), creatorIds)
         val subscriptionsByUser = subscriptions.groupBy { it.userId }
@@ -127,7 +127,8 @@ class OrderResponseAssembler(
     private suspend fun findCreatorInfoMap(creatorIds: List<Int>): Map<Int, CreatorInfo> {
         // 값만 추출
         return userRepository.findUsersByIds(creatorIds).associate {
-            it.id.value to CreatorInfo(it.username, it.profile?.displayName, it.profile?.avatarUrl, it.role.name)
+            val avatarUrl = it.profile?.avatarThumbUrl ?: it.profile?.avatarUrl
+            it.id.value to CreatorInfo(it.username, it.profile?.displayName, avatarUrl, it.role.name)
         }
     }
 

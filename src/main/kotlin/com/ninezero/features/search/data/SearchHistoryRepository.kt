@@ -4,7 +4,7 @@ import com.ninezero.core.database.entities.search.SearchHistoryDao
 
 interface SearchHistoryRepository {
 
-    // 검색 기록 생성·삭제
+    // 검색 기록 생성
     suspend fun createHistory(
         userId: Int,
         keyword: String,
@@ -12,11 +12,9 @@ interface SearchHistoryRepository {
         resultCount: Int
     ): SearchHistoryDao
 
-    suspend fun deleteHistory(userId: Int, historyId: Int): Boolean
-    suspend fun clearHistories(userId: Int): Int
-
     // 검색 기록 조회
     suspend fun findHistoryById(historyId: Int): SearchHistoryDao?
+
     suspend fun findHistories(
         userId: Int,
         page: Int,
@@ -25,4 +23,8 @@ interface SearchHistoryRepository {
 
     // 카운트
     suspend fun countHistories(userId: Int): Long
+
+    // 검색 기록 삭제
+    suspend fun deleteHistory(userId: Int, historyId: Int): Boolean
+    suspend fun clearHistories(userId: Int): Int
 }

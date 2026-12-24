@@ -18,7 +18,6 @@ import org.jetbrains.exposed.v1.core.or
 import org.jetbrains.exposed.v1.jdbc.select
 
 class BookmarkRepositoryImpl : BookmarkRepository {
-
     /** 북마크 생성 또는 재활성화 */
     override suspend fun createBookmark(userId: Int, targetType: BookmarkTargetType, targetId: Int): BookmarkDao? {
         val existingBookmark = BookmarkDao.find {
@@ -41,19 +40,6 @@ class BookmarkRepositoryImpl : BookmarkRepository {
             }
             else -> null  // 이미 활성이면 null
         }
-    }
-
-    /** 북마크 삭제 */
-    override suspend fun deleteBookmark(userId: Int, targetType: BookmarkTargetType, targetId: Int): Boolean {
-        val bookmark = BookmarkDao.find {
-            (BookmarkTable.userId eq userId) and
-                    (BookmarkTable.targetType eq targetType) and
-                    (BookmarkTable.targetId eq targetId) and
-                    (BookmarkTable.isActive eq true)
-        }.firstOrNull() ?: return false
-
-        bookmark.isActive = false
-        return true
     }
 
     /** 북마크 존재 여부 */
@@ -84,7 +70,7 @@ class BookmarkRepositoryImpl : BookmarkRepository {
         return targetIds.associateWith { it in bookmarkedIds }
     }
 
-    /** 유저의 북마크 목록 */
+    /** 사용자의 북마크 목록 */
     override suspend fun findUserBookmarks(
         userId: Int,
         cursor: PageCursor?,
@@ -101,7 +87,20 @@ class BookmarkRepositoryImpl : BookmarkRepository {
             .toList()
     }
 
-    /** 유저 북마크 목록 조건 */
+    /** 북마크 삭제 */
+    override suspend fun deleteBookmark(userId: Int, targetType: BookmarkTargetType, targetId: Int): Boolean {
+        val bookmark = BookmarkDao.find {
+            (BookmarkTable.userId eq userId) and
+                    (BookmarkTable.targetType eq targetType) and
+                    (BookmarkTable.targetId eq targetId) and
+                    (BookmarkTable.isActive eq true)
+        }.firstOrNull() ?: return false
+
+        bookmark.isActive = false
+        return true
+    }
+
+    /** 사용자 북마크 목록 조건 */
     private fun userBookmarksCondition(
         userId: Int,
         targetType: BookmarkTargetType?,

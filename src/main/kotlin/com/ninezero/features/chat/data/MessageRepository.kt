@@ -13,7 +13,7 @@ data class MessageReadInfo(
 
 interface MessageRepository {
 
-    // 메시지 생성·삭제
+    // 메시지 생성
     suspend fun createMessage(
         roomId: Int,
         senderId: Int,
@@ -31,17 +31,18 @@ interface MessageRepository {
         fileName: String? = null,
         clientTempId: String? = null
     ): MessageDao
-    suspend fun deleteMessage(messageId: Int)
 
     // 메시지 조회
     suspend fun findMessageById(messageId: Int): MessageDao?
     suspend fun findByClientTempId(roomId: Int, senderId: Int, clientTempId: String): MessageDao?
+
     suspend fun findMessagesByRoomId(
         roomId: Int,
         limit: Int = Constants.Chat.DEFAULT_MESSAGE_LIMIT,
         beforeMessageId: Int? = null,
         clearedAt: LocalDateTime? = null
     ): List<MessageDao>
+
     suspend fun searchMessages(
         roomId: Int,
         query: String,
@@ -50,9 +51,12 @@ interface MessageRepository {
         clearedAt: LocalDateTime? = null
     ): List<MessageDao>
 
+    // 카운트
+    suspend fun countSearchMessages(roomId: Int, query: String, clearedAt: LocalDateTime? = null): Int
+
     // 읽음 처리
     suspend fun markAllRead(roomId: Int, receiverId: Int): MessageReadInfo
 
-    // 카운트
-    suspend fun countSearchMessages(roomId: Int, query: String, clearedAt: LocalDateTime? = null): Int
+    // 메시지 삭제
+    suspend fun deleteMessage(messageId: Int)
 }

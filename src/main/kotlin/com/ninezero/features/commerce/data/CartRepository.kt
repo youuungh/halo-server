@@ -12,12 +12,8 @@ data class CartRow(
 
 interface CartRepository {
 
-    // 장바구니 생성·수정·삭제
+    // 장바구니 생성
     suspend fun createCartItem(userId: Int, productId: Int, quantity: Int): CartDao
-    suspend fun updateCartItemQuantity(cartId: Int, quantity: Int): CartDao?
-    suspend fun deleteCartItem(cartId: Int): Boolean
-    suspend fun deleteCartItems(cartIds: Collection<Int>): Boolean
-    suspend fun clearUserCart(userId: Int): Boolean
 
     // 장바구니 조회
     suspend fun findCartById(cartId: Int): CartDao?
@@ -27,4 +23,12 @@ interface CartRepository {
 
     // 카운트
     suspend fun countCartItems(userId: Int): Int
+
+    // 장바구니 수정
+    suspend fun updateCartItemQuantity(cartId: Int, quantity: Int): CartDao?
+
+    // 장바구니 삭제
+    suspend fun deleteCartItem(cartId: Int): Boolean
+    suspend fun deleteCartItems(cartIds: Collection<Int>): Boolean
+    suspend fun clearUserCart(userId: Int): Boolean
 }

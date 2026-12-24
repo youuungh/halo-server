@@ -13,7 +13,7 @@ data class PostMessageInfo(
     val mediaType: String? = null,
     val thumbnailUrl: String? = null,
     val mediaThumbnails: List<String> = emptyList(),    // 타일별 표시용
-    val mediaTypes: List<String> = emptyList(),         // 재생 배지 판별용
+    val mediaTypes: List<String> = emptyList(),         // 재생 뱃지 판별용
     val likeCount: Int = 0,
     val commentCount: Int = 0,
     val shareCount: Int = 0,

@@ -7,6 +7,7 @@ import com.ninezero.core.common.util.CursorResponse
 import com.ninezero.core.common.util.PageCursor
 import com.ninezero.core.common.util.query
 import com.ninezero.core.common.util.toCursorPage
+import com.ninezero.core.common.util.utcFromNow
 import com.ninezero.core.common.util.validateCursorLimit
 import com.ninezero.features.notification.data.NotificationPreferenceRepository
 import com.ninezero.features.notification.data.NotificationRepository
@@ -17,9 +18,6 @@ import com.ninezero.features.notification.presentation.models.response.UnreadCou
 import com.ninezero.features.notification.toNotificationPreferenceResponse
 import com.ninezero.features.notification.toNotificationResponse
 import com.ninezero.features.user.data.UserRepository
-import kotlinx.datetime.TimeZone
-import kotlinx.datetime.toLocalDateTime
-import kotlin.time.Clock
 import kotlin.time.Duration.Companion.days
 
 /** 내 알림 조회·읽음·설정·정리 */
@@ -28,7 +26,7 @@ class NotificationService(
     private val userRepository: UserRepository,
     private val preferenceRepository: NotificationPreferenceRepository
 ) {
-    // =====  알림 조회 =====
+    // ===== 알림 조회 =====
 
     suspend fun getMyNotifications(
         userId: Int,
@@ -74,7 +72,7 @@ class NotificationService(
         }
     }
 
-    // =====  읽음 처리·삭제 =====
+    // ===== 읽음 처리·삭제 =====
 
     suspend fun markAsReadByTarget(userId: Int, type: NotificationType, targetId: Int) {
         query { notificationRepository.markAsReadByTarget(userId, type, targetId) }  // 대상 없으면 조용히 무시
@@ -136,7 +134,7 @@ class NotificationService(
 
     /** 오래된 알림 정리 */
     suspend fun cleanupOldNotifications(retentionDays: Int): Int {
-        val cutoff = (Clock.System.now() - retentionDays.days).toLocalDateTime(TimeZone.UTC)
+        val cutoff = utcFromNow(-retentionDays.days)
 
         return query {
             notificationRepository.deactivateOlderThan(cutoff)

@@ -192,7 +192,8 @@ private suspend fun Application.scheduleStaleDeviceTokenCleanup(authService: Aut
 }
 
 /** 1시간마다 만료된 직접 업로드 정리 */
-private suspend fun Application.scheduleMediaUploadCleanup(mediaUploadService: MediaUploadService) = repeatEvery(1.hours, initialDelay = 5.minutes) {
+private suspend fun Application.scheduleMediaUploadCleanup(mediaUploadService: MediaUploadService) =
+    repeatEvery(1.hours, initialDelay = 5.minutes) {
     runLogged("만료 업로드 정리") {
         val cleaned = mediaUploadService.cleanupExpired()
         if (cleaned > 0) {
@@ -202,7 +203,8 @@ private suspend fun Application.scheduleMediaUploadCleanup(mediaUploadService: M
 }
 
 /** 1시간마다 게시하지 않은 만료 초안 정리 */
-private suspend fun Application.scheduleMediaDraftCleanup(mediaDraftService: MediaDraftService) = repeatEvery(1.hours, initialDelay = 5.minutes) {
+private suspend fun Application.scheduleMediaDraftCleanup(mediaDraftService: MediaDraftService) =
+    repeatEvery(1.hours, initialDelay = 5.minutes) {
     runLogged("만료 초안 정리") {
         val cleaned = mediaDraftService.cleanupExpired()
         if (cleaned > 0) {
@@ -212,7 +214,8 @@ private suspend fun Application.scheduleMediaDraftCleanup(mediaDraftService: Med
 }
 
 /** 1시간마다 배송추적 등록 실패분 재등록·웹훅 누락분 보정 */
-private suspend fun Application.scheduleTrackingMaintenance(orderShippingService: OrderShippingService) = repeatEvery(1.hours, initialDelay = 10.minutes) {
+private suspend fun Application.scheduleTrackingMaintenance(orderShippingService: OrderShippingService) =
+    repeatEvery(1.hours, initialDelay = 10.minutes) {
     runLogged("배송 추적 재등록") {
         val registered = orderShippingService.retryMissingTrackingSubscriptions()
         if (registered > 0) {
@@ -227,7 +230,7 @@ private suspend fun Application.scheduleTrackingMaintenance(orderShippingService
     }
 }
 
-/** 매일 [hour]시(BUSINESS_TIMEZONE)마다 실행 */
+/** 매일 BUSINESS_TIMEZONE [hour]시에 실행 */
 private suspend fun Application.repeatDaily(hour: Int, block: suspend () -> Unit) {
     while (true) {
         delay(calcDelayUntilTime(hour))
@@ -244,7 +247,7 @@ private suspend fun repeatEvery(interval: Duration, initialDelay: Duration = Dur
     }
 }
 
-/** 실패는 기록만 하고 다음 차례로, 서버 종료 취소는 그대로 전달 */
+/** 실패는 기록만 하고 계속, 종료 취소는 그대로 전달 */
 private suspend fun Application.runLogged(name: String, block: suspend () -> Unit) {
     try {
         block()
@@ -277,7 +280,10 @@ private fun Application.calcDelayUntilTime(hour: Int): Long {
 
     val delayMillis = targetInstant.toEpochMilliseconds() - now.toEpochMilliseconds()
 
-    log.info("[스케줄러] 다음 {}시({}) 실행 예정: {} ({}ms 후)", hour, BUSINESS_TIMEZONE.id, targetInstant.toLocalDateTime(BUSINESS_TIMEZONE), delayMillis)
+    log.info(
+        "[스케줄러] 다음 {}시({}) 실행 예정: {} ({}ms 후)",
+        hour, BUSINESS_TIMEZONE.id, targetInstant.toLocalDateTime(BUSINESS_TIMEZONE), delayMillis
+    )
 
     return delayMillis
 }

@@ -12,7 +12,7 @@ data class ReviewWithAuthor(
 
 interface ReviewRepository {
 
-    // 리뷰 생성·수정·삭제
+    // 리뷰 생성
     suspend fun createReview(
         userId: Int,
         productId: Int,
@@ -22,21 +22,12 @@ interface ReviewRepository {
         images: List<String>
     ): ReviewDao
 
-    suspend fun updateReview(
-        reviewId: Int,
-        rating: Int?,
-        content: String?,
-        images: List<String>?
-    ): ReviewDao?
-
-    suspend fun deleteReview(reviewId: Int): Boolean
-    suspend fun hardDeleteReview(reviewId: Int): Boolean
-
     // 리뷰 조회
     suspend fun findReviewById(reviewId: Int): ReviewDao?
     suspend fun findReviewByOrderProduct(orderId: Int, productId: Int): ReviewDao?
     suspend fun findReviewIdsByOrder(orderId: Int): Map<Int, Int>
     suspend fun findReviewIdsByOrders(orderIds: Collection<Int>): Map<Int, Map<Int, Int>>
+
     suspend fun findReviewsWithAuthors(
         productId: Int,
         cursor: PageCursor?,
@@ -50,4 +41,16 @@ interface ReviewRepository {
     suspend fun countReviewsByProductId(productId: Int): Long
     suspend fun getAvgRating(productId: Int): Double
     suspend fun getRatingDistribution(productId: Int): Map<Int, Int>
+
+    // 리뷰 수정
+    suspend fun updateReview(
+        reviewId: Int,
+        rating: Int?,
+        content: String?,
+        images: List<String>?
+    ): ReviewDao?
+
+    // 리뷰 삭제
+    suspend fun deleteReview(reviewId: Int): Boolean
+    suspend fun hardDeleteReview(reviewId: Int): Boolean
 }

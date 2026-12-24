@@ -5,11 +5,11 @@ import com.ninezero.core.database.entities.user.SocialAccountDao
 
 interface SocialAccountRepository {
 
-    // 소셜 연결 조회
-    suspend fun findUserIdByProvider(provider: SocialProvider, providerUserId: String): Int?
-
     // 소셜 연결 생성
     suspend fun create(userId: Int, provider: SocialProvider, providerUserId: String): SocialAccountDao
+
+    // 소셜 연결 조회
+    suspend fun findUserIdByProvider(provider: SocialProvider, providerUserId: String): Int?
 
     // 탈퇴 정리
     suspend fun deleteAllByUser(userId: Int): Int
