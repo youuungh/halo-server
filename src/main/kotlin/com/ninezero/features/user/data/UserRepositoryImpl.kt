@@ -90,10 +90,10 @@ class UserRepositoryImpl : UserRepository {
     }
 
     /** 사용자 검색 */
-    override suspend fun searchUsersByUsername(query: String, page: Int, limit: Int, excludeUserIds: Set<Int>): List<UserWithStats> {
+    override suspend fun searchUsersByName(query: String, page: Int, limit: Int, excludeUserIds: Set<Int>): List<UserWithStats> {
         return findUsersWithStats(
             buildUserListCondition(role = null, search = query, excludeUserIds), page, limit,
-            searchRank(query) { UserTable.username ilike it } to SortOrder.ASC,
+            searchRank(query, ::nameMatches) to SortOrder.ASC,
             UserTable.createdAt to SortOrder.DESC,
             UserTable.id to SortOrder.DESC
         )
@@ -395,6 +395,12 @@ class UserRepositoryImpl : UserRepository {
         )
     }
 
+    private fun nameMatches(pattern: LikePattern): Op<Boolean> {
+        val displayNameMatches = UserProfileTable.select(UserProfileTable.userId)
+            .where { UserProfileTable.displayName ilike pattern }
+        return (UserTable.username ilike pattern) or (UserTable.id inSubQuery displayNameMatches)
+    }
+
     /** 사용자 목록 공통 조건 */
     private fun buildUserListCondition(
         role: UserRole?,
@@ -408,7 +414,7 @@ class UserRepositoryImpl : UserRepository {
         }
 
         search?.let {
-            condition = condition and (UserTable.username ilike containsLikePattern(it))
+            condition = condition and nameMatches(containsLikePattern(it))
         }
 
         if (excludeUserIds.isNotEmpty()) {

@@ -4,6 +4,7 @@ import com.ninezero.core.common.exception.InvalidUsernameException
 import com.ninezero.core.common.util.nowUtc
 import com.ninezero.core.common.util.query
 import com.ninezero.core.database.entities.user.RefreshTokenTable
+import com.ninezero.core.database.entities.user.UserProfileDao
 import com.ninezero.features.subscription.data.SubscriptionRepositoryImpl
 import com.ninezero.features.user.data.BlockedUserRepository
 import com.ninezero.features.user.data.RefreshTokenRepositoryImpl
@@ -61,16 +62,20 @@ class UserServiceTest {
     // ===== 사용자 검색 테스트 =====
 
     @Test
-    fun `사용자 검색 성공 - 사용자명으로`() {
+    fun `사용자 검색 성공 - 아이디와 닉네임으로`() {
         runBlocking {
             TestFixtures.createTestUser(email = "user1@example.com", username = "testuser1")
             TestFixtures.createTestUser(email = "user2@example.com", username = "testuser2")
-            TestFixtures.createTestUser(email = "user3@example.com", username = "other")
+            val named = TestFixtures.createTestUser(email = "user3@example.com", username = "other")
+            query { UserProfileDao.new { userId = named.id; displayName = "두부98" } }
 
-            val response = userService.searchUsers("testuser", page = 1, limit = 10)
+            val byUsername = userService.searchUsers("testuser", page = 1, limit = 10)
+            val byDisplayName = userService.searchUsers("두부", page = 1, limit = 10)
 
-            assertEquals(2, response.items.size)
-            assertTrue(response.items.all { it.username.contains("testuser") })
+            assertEquals(2, byUsername.items.size)
+            assertTrue(byUsername.items.all { it.username.contains("testuser") })
+            assertEquals(listOf("other"), byDisplayName.items.map { it.username })
+            assertEquals(1, byDisplayName.totalCount)
         }
     }
 

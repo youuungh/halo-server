@@ -44,7 +44,7 @@ interface UserRepository {
         excludeUserIds: Set<Int> = emptySet()
     ): List<UserWithStats>
 
-    suspend fun searchUsersByUsername(query: String, page: Int, limit: Int, excludeUserIds: Set<Int> = emptySet()): List<UserWithStats>
+    suspend fun searchUsersByName(query: String, page: Int, limit: Int, excludeUserIds: Set<Int> = emptySet()): List<UserWithStats>
 
     // 유효성 검사
     suspend fun existsByEmail(email: String): Boolean

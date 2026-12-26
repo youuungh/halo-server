@@ -35,7 +35,7 @@ class UserService(
                 blockedUserRepository.findBlockRelatedUserIds(it)
             } ?: emptySet()
 
-            val foundUsers = userRepository.searchUsersByUsername(keyword, validPage, validLimit, blockedUserIds)
+            val foundUsers = userRepository.searchUsersByName(keyword, validPage, validLimit, blockedUserIds)
             val count = userRepository.countSearchResults(keyword, blockedUserIds)
 
             val summaries = foundUsers.map { stats ->
