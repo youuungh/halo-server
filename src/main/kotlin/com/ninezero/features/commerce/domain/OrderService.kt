@@ -398,7 +398,6 @@ class OrderService(
     )
 
     private data class AppliedCoupons(
-        val usedCodes: List<String>,
         val discount: BigDecimal,
         val discountByCreator: Map<Int, BigDecimal>,
         val codeByCreator: Map<Int, String>,
@@ -490,7 +489,7 @@ class OrderService(
             )
         }
 
-        for (code in coupons.usedCodes) {
+        for (code in coupons.codeByCreator.values) {
             couponRedemptionService.useCouponInTransaction(
                 userId = userId,
                 couponCode = code,
@@ -565,7 +564,6 @@ class OrderService(
         var totalDiscount = BigDecimal.ZERO
         val discountByCreator = mutableMapOf<Int, BigDecimal>()
         val codeByCreator = mutableMapOf<Int, String>()
-        val freeShippingCodes = mutableSetOf<String>()
 
         for (code in couponCodes.distinct().filter { it.isNotBlank() }) {
             val validationResult = couponRedemptionService.calcDiscountInTransaction(
@@ -590,11 +588,9 @@ class OrderService(
             codeByCreator[coupon.creatorId] = code
 
             val discount = coupon.discount
-            if (discount <= BigDecimal.ZERO) continue
 
             // 무료 배송 쿠폰은 할인 대신 배송비 차감
             if (coupon.type == CouponType.FREE_SHIPPING && discount <= totalShippingFee) {
-                freeShippingCodes.add(code)
                 shippingFeeByCreator[coupon.creatorId] = BigDecimal.ZERO
                 totalShippingFee = totalShippingFee.subtract(discount)
             } else {
@@ -604,7 +600,6 @@ class OrderService(
         }
 
         return AppliedCoupons(
-            usedCodes = codeByCreator.values.filter { totalDiscount > BigDecimal.ZERO || it in freeShippingCodes },
             discount = totalDiscount,
             discountByCreator = discountByCreator,
             codeByCreator = codeByCreator,

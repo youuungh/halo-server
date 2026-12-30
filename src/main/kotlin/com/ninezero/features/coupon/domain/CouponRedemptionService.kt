@@ -92,6 +92,16 @@ class CouponRedemptionService(
             shippingFee = creatorShippingFee
         )
 
+        if (discount <= BigDecimal.ZERO) {
+            return CouponValidationResult.Invalid(
+                if (coupon.type == CouponType.FREE_SHIPPING) {
+                    Errors.Coupon.FREE_SHIPPING_ALREADY_APPLIED
+                } else {
+                    Errors.Coupon.COUPON_NOT_APPLICABLE
+                }
+            )
+        }
+
         return CouponValidationResult.Valid(discount, coupon.creatorId, coupon.type)
     }
 
